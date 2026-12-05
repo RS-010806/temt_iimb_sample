@@ -1,6 +1,7 @@
-import { AIR_DISTANCE_ADJUSTMENT_KM, CIRCUITY, PORTS, greatCircleKm, landPathKm, nearestPort, seaRoute, type DistanceMethod, type LatLon, type TransportMode } from "@temt/calculator";
+import { AIR_DISTANCE_ADJUSTMENT_KM, CIRCUITY, PORTS, greatCircleKm, landPathKm, nearestPort, seaRoute, seaRoutePoints, type DistanceMethod, type LatLon, type TransportMode } from "@temt/calculator";
 import { loadStations, railRoute, type Station, type StationKind } from "./rail";
 import { TERMINALS, waterwayKm, waterwayName } from "./waterways";
+import { isCuratedPort, loadWorldPorts, seaVoyage, type WorldPort } from "./sea";
 
 export type PlaceKind = "city" | "pin" | "station" | "airport" | "port" | "terminal" | "locality" | "custom";
 
@@ -196,6 +197,8 @@ export const portPlace = (id: string): Place | undefined => {
   const [city, state] = PORT_INFO[id] ?? [];
   return port && { label: port.name, kind: "port", code: port.id, city, state, lat: port.lat, lon: port.lon, country: port.country };
 };
+/** A seaport outside TEMT's curated list, from the worldwide UN/LOCODE list. */
+export const worldPortPlace = (port: WorldPort): Place => ({ label: `${port.name}, ${port.countryName}`, kind: "port", code: port.code, city: port.countryName, lat: port.lat, lon: port.lon, country: port.country });
 const RAIL_KIND: Record<StationKind, string> = { station: "Railway station", siding: "Freight siding", container: "Container terminal", goods: "Goods shed", port: "Port railhead" };
 const ZONES: Record<string, string> = { CR: "Central", ER: "Eastern", EC: "East Central", ECO: "East Coast", KR: "Konkan", NR: "Northern", NC: "North Central", NE: "North Eastern",
   NF: "Northeast Frontier", NW: "North Western", SR: "Southern", SC: "South Central", SE: "South Eastern", SEC: "South East Central", SW: "South Western", WR: "Western", WC: "West Central", DFCR: "Dedicated Freight Corridor" };
@@ -328,6 +331,13 @@ export async function rankPlaces(query: string, kinds: PlaceKind[] = ["city", "p
       const rank = Math.min(best([port.name], queries), best([city, ...aliases], queries) + 0.05);
       if (rank < 99) results.push({ place: portPlace(port.id)!, rank: rank + (port.country === "IN" ? 0 : 0.25), weight: port.country === "IN" ? 1 : 0 });
     }
+    // Seaports worldwide (UN/LOCODE), by name, country or code, after TEMT's own list.
+    const world = await loadWorldPorts().catch(() => [] as WorldPort[]);
+    for (const port of world) {
+      const code = port.code.toLowerCase() === q ? -0.5 : 99;
+      const rank = Math.min(code, best([port.name], queries), wordsRank([port.name, port.countryName], q) + 0.1);
+      if (rank < 99) results.push({ place: worldPortPlace(port), rank: rank + 0.3, weight: 0 });
+    }
   }
   if (kinds.includes("terminal")) {
     for (const terminal of TERMINALS) {
@@ -380,6 +390,8 @@ export interface DistanceEstimate {
   method: DistanceMethod;
   note: string;
   via?: string[];
+  /** The route as coordinates, when TEMT knows it (rail track, sea lanes), for the map. */
+  path?: LatLon[];
 }
 
 /** Estimate the network distance for a leg. Returns undefined when coordinates are missing. */
@@ -392,9 +404,9 @@ export function estimateDistance(mode: TransportMode, from?: Place, to?: Place):
   if (mode === "sea") {
     const a = from.kind === "port" && from.code ? from.code : nearestPort(from).id;
     const b = to.kind === "port" && to.code ? to.code : nearestPort(to).id;
-    const route = seaRoute(a, b);
-    if (route) return { km: route.km, method: "sea-route", note: `Shortest sea-lane route, ${Math.round(route.nauticalMiles).toLocaleString("en-IN")} nautical miles.`, via: route.via };
-    return { km: gcd * 1.2, method: "great-circle", note: "Approximate sea distance." };
+    const route = isCuratedPort(a) && isCuratedPort(b) ? seaRoute(a, b) : undefined;
+    if (route) return { km: route.km, method: "sea-route", note: `Shortest sea-lane route, ${Math.round(route.nauticalMiles).toLocaleString("en-IN")} nautical miles.`, via: route.via, path: seaRoutePoints(a, b, route.via) };
+    return { km: gcd * 1.2, method: "great-circle", note: "Approximate sea distance, until the sea-lane route is found." };
   }
   if (mode === "iww") {
     const along = from.kind === "terminal" && to.kind === "terminal" ? waterwayKm(from.code, to.code) : undefined;
@@ -417,13 +429,22 @@ export function estimateDistance(mode: TransportMode, from?: Place, to?: Place):
  */
 export async function measureDistance(mode: TransportMode, from?: Place, to?: Place): Promise<DistanceEstimate | undefined> {
   const estimate = estimateDistance(mode, from, to);
+  if (mode === "sea" && hasCoords(from) && hasCoords(to)) {
+    const a = from.kind === "port" && from.code ? { ...from, code: from.code } : { ...portPlace(nearestPort(from).id)!, lat: nearestPort(from).lat, lon: nearestPort(from).lon };
+    const b = to.kind === "port" && to.code ? { ...to, code: to.code } : { ...portPlace(nearestPort(to).id)!, lat: nearestPort(to).lat, lon: nearestPort(to).lon };
+    const voyage = await seaVoyage(a as Place & LatLon, b as Place & LatLon).catch(() => undefined);
+    if (!voyage) return estimate;
+    const nm = Math.round(voyage.nauticalMiles).toLocaleString("en-IN");
+    return { km: Math.max(1, voyage.km), method: "sea-route", path: voyage.path,
+      note: voyage.network === "curated" ? `Shortest sea-lane route, ${nm} nautical miles.` : `Shortest sea-lane route on the global shipping-lane network (Eurostat, from Oak Ridge National Laboratory), through the Suez or Panama canal where shorter: ${nm} nautical miles.` };
+  }
   if (mode !== "rail" || !hasCoords(from) || !hasCoords(to)) return estimate;
   const route = await railRoute(from, to).catch(() => undefined);
   if (!route) return estimate;
   const via = (station: { name: string; code: string; distanceKm: number }, place: Place) => (station.distanceKm > 0.5 ? `${station.name} (${station.code}), ${Math.round(station.distanceKm)} km from ${place.label}` : `${station.name} (${station.code})`);
   const snapped = route.from.distanceKm > 0.5 || route.to.distanceKm > 0.5;
   return {
-    km: Math.max(1, route.km), method: "rail-network",
+    km: Math.max(1, route.km), method: "rail-network", path: route.path,
     note: `From ${via(route.from, from)} to ${via(route.to, to)}, along the track that scheduled trains run on. On average within about 3% of Indian Railways' published route distances.${snapped ? " Road transport to and from the stations is not included; use a transport chain to add it." : ""}`,
     via: [route.from.code, route.to.code],
   };

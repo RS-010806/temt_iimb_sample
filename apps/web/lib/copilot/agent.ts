@@ -1,4 +1,4 @@
-import { calculateShipment, FACTOR_SETS, greatCircleKm, ROAD_CLASSES, seaRoute, type HubInput, type LegInput, type ShipmentResult } from "@temt/calculator";
+import { calculateShipment, DEFAULT_CONTAINER_VESSEL_ID, FACTOR_SETS, greatCircleKm, ROAD_CLASSES, seaRoute, type HubInput, type LegInput, type ShipmentResult } from "@temt/calculator";
 import { applyFilters, byLane, byMode, byQuality, fiscalYears, insights, opportunities, previousPeriod, totals } from "../analytics";
 import { buildAlternatives, buildRecord, vehicleForTonnes } from "../builders";
 import { emissionsText, fmt, pct, plural } from "../format";
@@ -84,9 +84,6 @@ async function place(label: string | undefined, kinds: PlaceKind[]): Promise<Pla
   return undefined;
 }
 
-const SEA_LANE_BY_COUNTRY: Record<string, string> = { IN: "intra-me-india", AE: "intra-me-india", OM: "intra-me-india", SA: "intra-me-india", LK: "intra-me-india", BD: "intra-me-india",
-  NL: "europe-me-india", BE: "europe-me-india", DE: "europe-me-india", GB: "europe-me-india", IT: "europe-me-india", ES: "europe-me-india", GR: "europe-me-india",
-  SG: "asia-me-india", MY: "asia-me-india", CN: "asia-me-india", HK: "asia-me-india", KR: "asia-me-india", JP: "asia-me-india" };
 
 /** Build a shipment from parsed slots. Returns a question when something essential is missing. */
 async function buildFromSlots(slots: Slots): Promise<{ record?: ShipmentRecord; notes: string[]; ask?: Pending["missing"]; error?: string }> {
@@ -138,7 +135,7 @@ async function buildFromSlots(slots: Slots): Promise<{ record?: ShipmentRecord; 
     const route = a?.code && b?.code ? seaRoute(a.code, b.code) : undefined;
     const km = slots.distanceKm ?? route?.km;
     if (!km) return { notes, ask: "route" };
-    legs.push({ mode: "sea", tonnes, distanceKm: Math.round(km), seaBasis: "lane", tradeLane: SEA_LANE_BY_COUNTRY[b?.country ?? "IN"] ?? "industry-average", containerType: slots.refrigerated ? "reefer" : "dry", tonnesPerTeu: 10 });
+    legs.push({ mode: "sea", tonnes, distanceKm: Math.round(km), seaBasis: "vessel", vesselId: DEFAULT_CONTAINER_VESSEL_ID });
     legMeta.push({ from: a, to: b, distanceMethod: slots.distanceKm ? "user" : "sea-route" });
     if (route) notes.push(`Port to port: ${a!.label} → ${b!.label}, ${fmt(route.nauticalMiles, 0)} nautical miles.`);
   } else {

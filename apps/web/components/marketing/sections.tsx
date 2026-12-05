@@ -98,7 +98,7 @@ export function ProductModules() {
   return (
     <section id="product" className="scroll-mt-24 bg-white py-20 md:py-28">
       <div className="container-page">
-        <SectionHeading eyebrow="The product" title="Everything from one shipment to a board report." body="One workspace for sustainability, logistics and finance teams. Nothing to install and no account needed to start: your data stays in your browser, with optional secure sync when you sign in." />
+        <SectionHeading eyebrow="The product" title="Everything from one shipment to a board report." body="One workspace for sustainability, logistics and finance teams. Nothing to install: try it as a guest, then create a free account to save your organisation's work securely in the cloud." />
         <div className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {MODULES.map((item, index) => {
             const Icon = item.icon;
@@ -341,7 +341,7 @@ export function ComparisonTeaser() {
     ["Reads earlier TEMT files and GST e-way bills", true, false, false],
     ["Copilot that runs in your browser, with an optional local AI model", true, false, "Cloud AI"],
     ["BRSR scope and Principle 6 mapping", true, false, true],
-    ["Free to start, no account", true, "Limited", false],
+    ["Free to start: try it as a guest", true, "Limited", false],
   ];
   const cell = (value: boolean | string) => value === true ? <Check size={18} className="mx-auto text-ok" aria-label="Yes" /> : value === false ? <X size={18} className="mx-auto text-grey-400" aria-label="No" /> : <span className="text-[12.5px] font-semibold text-grey-600">{value}</span>;
   return (

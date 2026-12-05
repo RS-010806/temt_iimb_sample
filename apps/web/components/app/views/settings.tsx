@@ -27,6 +27,7 @@ function Card({ id, title, description, children }: { id: string; title: string;
 export function SettingsView() {
   const settings = useSettings();
   const storage = useStore((state) => state.storage);
+  const guest = useStore((state) => state.keeping === "guest");
   const count = useStore((state) => state.shipments.length);
   const activity = useStore((state) => state.activity);
   const toast = useToast();
@@ -117,7 +118,7 @@ export function SettingsView() {
           )}
         </Card>
 
-        <Card id="data" title="Data and backup" description={`${fmt(count)} shipments stored ${storage === "indexeddb" ? "in this browser's IndexedDB" : storage === "localstorage" ? "in this browser's local storage" : "for this session only"}. ${signedIn ? "A copy syncs to your TEMT account." : "Nothing is uploaded unless you sign in to sync it or run the server check."}`}>
+        <Card id="data" title="Data and backup" description={guest ? `${fmt(count)} shipments in this guest visit. Nothing is saved: sign in or create a free account to keep them, or download a backup.` : `${fmt(count)} shipments, saved to your TEMT account in the cloud${signedIn ? "" : " when the server is back"}, with a copy ${storage === "localstorage" ? "in this browser's local storage" : "in this browser"} for speed.`}>
           <div className="grid gap-3 sm:grid-cols-2">
             <button type="button" className="btn btn-secondary justify-start" onClick={() => downloadBlob(new Blob([JSON.stringify(backupPayload(), null, 2)], { type: "application/json" }), `temt-workspace-${todayIso()}.json`)}><Download size={16} aria-hidden="true" /> Download backup</button>
             <button type="button" className="btn btn-secondary justify-start" onClick={() => restoreInput.current?.click()}><Upload size={16} aria-hidden="true" /> Restore from backup</button>

@@ -9,7 +9,7 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const origin = "https://temt.example.com";
 const client = { "X-TEMT-Client": "web" };
-const person = { name: "Asha Rao", email: "Asha.Rao@Example.com ", password: "correct horse battery", organisation: "Sample FMCG Ltd" };
+const person = { name: "Asha Rao", email: "Asha.Rao@Example.com ", password: "correct horse battery", organisation: "Sample FMCG Ltd", industry: "FMCG", city: "Pune" };
 
 function workspace(shipments = 2) {
   return {
@@ -30,7 +30,7 @@ describe("accounts and sessions", () => {
   it("signs up, keeps a secure HttpOnly session and signs out", async () => {
     const { agent, response } = await signUp();
     expect(response.status).toBe(201);
-    expect(response.body.user).toMatchObject({ email: "asha.rao@example.com", name: "Asha Rao", organisation: "Sample FMCG Ltd" });
+    expect(response.body.user).toMatchObject({ email: "asha.rao@example.com", name: "Asha Rao", organisation: "Sample FMCG Ltd", industry: "FMCG", city: "Pune" });
     expect(response.body.user.passwordHash).toBeUndefined();
     const cookie = String(response.headers["set-cookie"]);
     expect(cookie).toMatch(/HttpOnly/);
@@ -51,6 +51,17 @@ describe("accounts and sessions", () => {
     expect(wrong.body.error.message).toBe(unknown.body.error.message);
     const ok = await request(app).post("/api/auth/signin").set(client).send({ email: "asha.rao@example.com", password: person.password });
     expect(ok.status).toBe(200);
+  });
+
+  it("requires the organisation's name and industry to create an account", async () => {
+    const noOrganisation = await signUp(request.agent(app), { ...person, organisation: "  " });
+    expect(noOrganisation.response.status).toBe(400);
+    expect(noOrganisation.response.body.error.message).toMatch(/organisation/i);
+    const { industry: _industry, ...withoutIndustry } = person;
+    expect((await signUp(request.agent(app), withoutIndustry)).response.status).toBe(400);
+    const { agent } = await signUp();
+    const updated = await agent.patch("/api/account").set(client).send({ industry: "Automotive", city: "Chennai" }).expect(200);
+    expect(updated.body.user).toMatchObject({ industry: "Automotive", city: "Chennai", organisation: "Sample FMCG Ltd" });
   });
 
   it("locks an email after repeated failed sign-ins", async () => {

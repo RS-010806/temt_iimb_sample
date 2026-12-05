@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { ExternalLink } from "lucide-react";
-import { CEA_GRID_KG_PER_KWH, EV_ENERGY_PROXY_KWH_PER_TKM, FACTOR_SETS, FUELS, HUB_TYPES, INDIA_DOMESTIC_AIR, INDIA_ELECTRIC_TRUCKS, INDIA_GRID_KG_PER_KWH, INTERNATIONAL_AIR, IWW_VESSELS, RAIL_FACTORS, ROAD_CLASSES, ROAD_FACTORS, SOURCES, TRADE_LANES, VESSELS, type RoadClassId } from "@temt/calculator";
+import { CEA_GRID_KG_PER_KWH, EV_ENERGY_PROXY_KWH_PER_TKM, FACTOR_SETS, FUELS, HUB_TYPES, INDIA_DOMESTIC_AIR, INDIA_ELECTRIC_TRUCKS, INDIA_GRID_KG_PER_KWH, INTERNATIONAL_AIR, IWW_VESSELS, RAIL_FACTORS, ROAD_CLASSES, ROAD_FACTORS, SOURCES, VESSELS, type RoadClassId } from "@temt/calculator";
 import { fmt } from "@/lib/format";
 import { BarList } from "../charts";
 import { PageHeader, Segmented, cx } from "../../ui";
@@ -57,11 +57,11 @@ export function FactorsView() {
               return own ? [[`${item.label} (${item.gvw})`, fuel === "cng" ? "CNG" : fuel, `${fmt(item.loadFactor * 100, 2)}%`, `${fmt(item.emptyRunning * 100, 1)}%`, g(own.wtt), g(own.ttw), g(own.wtt + own.ttw)]] : [];
             }))} />
           <p className="text-[13px] leading-relaxed text-grey-600">g CO₂e per tonne-km: GLEC v3.3 Table 13, Indian road emission intensity values from SFC India and the TCI–IIMB Lab, at each class's average load factor and empty running. They include GLEC's 5% distance conversion for out-of-route travel. Refrigerated road freight adds TEMT's refrigeration uplift. Courier and part-truckload shipments use TEMT's first-mile, line-haul and last-mile defaults with a transshipment at each hub.</p>
-          <Table head={["Electric truck class", "GLEC v3.3 Table 13a row", "kWh/t-km", "WTW, g/t-km", "Diesel, g/t-km"]} right={2} rows={ROAD_CLASSES.filter((item) => EV_ENERGY_PROXY_KWH_PER_TKM[item.id]).map((item) => {
-            const indian = INDIA_ELECTRIC_TRUCKS[item.id];
-            return [`${item.label} (${item.gvw})`, indian ? indian.row : "Not covered: TEMT estimate", fmt(indian ? indian.kwhPerTkm : EV_ENERGY_PROXY_KWH_PER_TKM[item.id]!, 3), indian ? fmt(indian.wtwG, 1) : g(EV_ENERGY_PROXY_KWH_PER_TKM[item.id]! * INDIA_GRID_KG_PER_KWH), g(ROAD_FACTORS.temt[item.id]!.diesel!.wtt + ROAD_FACTORS.temt[item.id]!.diesel!.ttw)];
+          <Table head={["Electric truck class", "GLEC v3.3 Table 13a row", "kWh/t-km at the vehicle", "kWh/t-km from the grid", "WTT", "TTW", "WTW"]} right={2} rows={ROAD_CLASSES.map((item) => {
+            const truck = INDIA_ELECTRIC_TRUCKS[item.id]!;
+            return [`${item.label} (${item.gvw})`, `${truck.row}${truck.nearest ? " (nearest row)" : ""}`, fmt(truck.kwhPerTkm, 3), fmt(EV_ENERGY_PROXY_KWH_PER_TKM[item.id]!, 4), fmt(truck.wtwG, 1), "0.0", fmt(truck.wtwG, 1)];
           })} />
-          <p className="text-[13px] leading-relaxed text-grey-600">GLEC v3.3 Table 13a publishes Indian electric-truck values from manufacturer specifications and industry pilots, with TCI–IIMB load factors. Their WTW intensity includes a 10% charging loss, 5% out-of-route distance and grid electricity at the point of use. Each TEMT class takes the row with its own operating assumptions. For heavy rigid trucks of 20–50 t, which have no Indian value, TEMT applies GLEC v3.3 Table 11's ratio of electricity to diesel to the Indian diesel value of Table 13, so the estimate reflects Indian loading. Enter kWh from charging records for primary data.</p>
+          <p className="text-[13px] leading-relaxed text-grey-600">g CO₂e per tonne-km: GLEC v3.3 Table 13a (p. 108), Indian electric trucks from manufacturer specifications and industry pilots, with TCI–IIMB load factors. Tank-to-wheel is zero; all emissions are well-to-tank, from producing the electricity. Energy from the grid is the vehicle's energy use plus GLEC's 10% charging loss and 5% out-of-route distance, at {fmt(INDIA_GRID_KG_PER_KWH, 3)} kg CO₂e per kWh (CEA V22.0, {fmt(CEA_GRID_KG_PER_KWH, 3)} at generation, with grid losses and fuel production). Heavy rigid trucks of 20–50 t, which Table 13a does not list, take the nearest published row; no electric value is derived from diesel. Enter kWh from charging records for primary data.</p>
         </div>
       )}
       {tab === "rail-air" && (
@@ -77,8 +77,6 @@ export function FactorsView() {
       )}
       {tab === "sea" && (
         <div className="grid gap-4 animate-fade">
-          <Table head={["Container trade lane", "Dry WTT", "Dry TTW", "Reefer WTT", "Reefer TTW"]} rows={TRADE_LANES.map((lane) => [lane.label, fmt(lane.dry.wtt, 1), fmt(lane.dry.ttw, 1), fmt(lane.reefer.wtt, 1), fmt(lane.reefer.ttw, 1)])} />
-          <p className="text-[13px] text-grey-600">g CO₂e per TEU-km, ISO 14083-aligned international defaults (GLEC v3.3 Tables 18–19), converted to tonne-km with the cargo per TEU you choose. TEMT suggests the lane from the route.</p>
           <Table head={["Vessel", "Size", "WTT", "TTW", "Source"]} right={2} rows={VESSELS.map((vessel) => vessel.temtTtw !== undefined
             ? [vessel.type, vessel.size, g(vessel.temtTtw / 5), g(vessel.temtTtw), "TEMT"]
             : [vessel.type, vessel.size, fmt(vessel.glec!.wtt, 1), fmt(vessel.glec!.ttw, 1), "GLEC v3.3, +15% distance"])} />

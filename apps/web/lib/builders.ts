@@ -1,4 +1,4 @@
-import { calculateShipment, seaRoute, type FactorSetId, type HubInput, type LegInput, type RoadClassId, type ShipmentInput, type ShipmentResult } from "@temt/calculator";
+import { calculateShipment, DEFAULT_CONTAINER_VESSEL_ID, seaRoute, type FactorSetId, type HubInput, type LegInput, type RoadClassId, type ShipmentInput, type ShipmentResult } from "@temt/calculator";
 import { estimateDistance, hasCoords, nearestAirport, nearestIndianPort, type Place } from "./places";
 import { railRoute } from "./rail";
 import { getState } from "./store";
@@ -98,7 +98,7 @@ export async function buildAlternatives(from: Place, to: Place, tonnes: number, 
   const sea = portA.code && portB.code ? seaRoute(portA.code, portB.code) : undefined;
   if (sea) {
     const first = estimateDistance("road", from, portA)!, last = estimateDistance("road", portB, to)!;
-    const input: ShipmentInput = { legs: [truck(first.km), { mode: "sea", tonnes, distanceKm: round(sea.km), seaBasis: "lane", tradeLane: "intra-me-india", containerType: opts.refrigerated ? "reefer" : "dry", tonnesPerTeu: 10 }, truck(last.km)], hubs: [{ type: "container-terminal", containers, label: portA.label }, { type: "container-terminal", containers, label: portB.label }] };
+    const input: ShipmentInput = { legs: [truck(first.km), { mode: "sea", tonnes, distanceKm: round(sea.km), seaBasis: "vessel", vesselId: DEFAULT_CONTAINER_VESSEL_ID }, truck(last.km)], hubs: [{ type: "container-terminal", containers, label: portA.label }, { type: "container-terminal", containers, label: portB.label }] };
     const roadShare = (first.km + last.km) / (first.km + last.km + sea.km);
     // Coastal shipping only makes sense when both port legs are short and the voyage isn't a long detour.
     const practical = roadShare < 0.45 && sea.km < road.km * 2.5 && first.km <= 400 && last.km <= 400;

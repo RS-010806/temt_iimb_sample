@@ -8,6 +8,7 @@ import { emissions, emissionsText, fmt, pct } from "@/lib/format";
 import type { Place } from "@/lib/places";
 import { actions, useSettings } from "@/lib/store";
 import { PlaceInput } from "./place-input";
+import { saveOrAsk } from "./guest";
 import { StageBar } from "./charts";
 import { NumberInput, cx, useToast } from "../ui";
 
@@ -45,8 +46,10 @@ export function QuickCalc({ tone = "card" }: { tone?: "card" | "hero" }) {
   const save = () => {
     if (!chosen || !from || !to) return;
     const record = buildRecord({ origin: from, destination: to, kind: chosen.input.legs.length > 1 ? "chain" : "single", legs: chosen.input.legs, legMeta: chosen.legMeta, hubs: chosen.input.hubs, source: "manual", notes: `Quick calculate: ${chosen.label}` });
-    actions.addShipments([record]);
-    toast({ tone: "ok", message: `Saved ${record.ref}: ${emissionsText(chosen.result.wtwKg)}. Your dashboard now includes it.` });
+    saveOrAsk(() => {
+      actions.addShipments([record]);
+      toast({ tone: "ok", message: `Saved ${record.ref}: ${emissionsText(chosen.result.wtwKg)}. Your dashboard now includes it.` });
+    }, `shipment ${record.ref}`);
   };
 
   return (

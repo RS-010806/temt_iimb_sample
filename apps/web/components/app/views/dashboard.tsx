@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useMemo } from "react";
-import { ArrowDownRight, ArrowRight, ArrowUpRight, Calculator, Factory, FileDown, Gauge, Lightbulb, Package, Route, Sparkles, Target, Upload } from "lucide-react";
+import { ArrowDownRight, ArrowRight, ArrowUpRight, Calculator, Factory, FileDown, Gauge, Lightbulb, Package, Sparkles, Target, Upload } from "lucide-react";
 import { applyFilters, byBusinessUnit, byLane, byMode, byMonth, byQuality, byScope, fyProgress, insights, opportunities, previousPeriod, totals } from "@/lib/analytics";
 import { emissions, emissionsText, fmt, formatDate, pct } from "@/lib/format";
 import { MODE_COLORS } from "@/lib/records";
@@ -41,7 +41,7 @@ function EmptyDashboard() {
         <svg className="absolute -right-10 -top-10 h-72 w-72 text-white/[0.05]" viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="90" fill="none" stroke="currentColor" strokeWidth="30" /></svg>
         <p className="eyebrow eyebrow-light">Welcome to TEMT</p>
         <h1 className="display mt-3 max-w-2xl text-[38px] md:text-[48px]">Measure your freight emissions in minutes.</h1>
-        <p className="mt-4 max-w-2xl text-[16px] leading-relaxed text-maroon-100">Calculate one shipment, upload a year of data or explore a realistic sample. Everything stays private in this browser.</p>
+        <p className="mt-4 max-w-2xl text-[16px] leading-relaxed text-maroon-100">Calculate one shipment, upload a year of data or explore a realistic sample. Sign in to save your work to your organisation's workspace.</p>
         <div className="mt-7 flex flex-wrap gap-3">
           <Link prefetch={false} href="/app/calculate/" className="btn btn-light btn-lg"><Calculator size={18} aria-hidden="true" /> Calculate a shipment</Link>
           <Link prefetch={false} href="/app/import/" className="btn btn-outline-light btn-lg"><Upload size={18} aria-hidden="true" /> Import a file</Link>

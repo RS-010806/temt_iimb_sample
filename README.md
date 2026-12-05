@@ -10,7 +10,7 @@ A working freight-emissions product for India's listed companies, rebuilt for th
 
 | Area | What you can do |
 | --- | --- |
-| Calculate | Door-to-door emissions for one shipment by road (7 vehicle classes; diesel, petrol, CNG or electric), rail, air, sea (trade lane or vessel type), inland waterway and courier/PTL. Distance, fuel and energy methods. Cities, 19,000+ PIN codes, 1,200+ airports and 62 ports. |
+| Calculate | Door-to-door emissions for one shipment by road (7 vehicle classes; diesel, petrol, CNG or electric), rail, air, sea (vessel type and size; Indian and about 1,600 world ports), inland waterway and courier/PTL. Distance, fuel and energy methods. Cities, 19,000+ PIN codes, 1,200+ airports and 62 ports. |
 | Compare modes | Road, rail with drayage, air and coastal options for the same cargo, with practicality checks and savings. |
 | Transport chain | Multi-leg chains with hubs and terminals (ISO 14083 transport chain elements), five templates. |
 | Bulk import | TEMT Excel/CSV template, six file formats from earlier TEMT versions and GST e-way bill JSON, with row-level validation. |
@@ -21,9 +21,9 @@ A working freight-emissions product for India's listed companies, rebuilt for th
 | Factor library | TEMT's India-specific emission factors, following the GLEC Framework v3.3, with their sources and versions. |
 | Copilot | Plain-English and voice assistant in the browser: calculates, compares, saves, analyses, runs what-ifs, exports and explains. Optional local model via Ollama or LM Studio. |
 | Guided tour | A 14-step in-product walkthrough on sample data. |
-| Account (optional) | Sign in to sync the workspace across devices, keep a report history, manage sessions, and download or delete your data. |
+| Account | Needed to save: sign up with your organisation's details to keep shipments and reports in the cloud, on any device, with a report history, session management, and download or delete of your data. Guests can try everything without saving. |
 
-Workspaces are stored in the browser (IndexedDB) and work without an account. Signing in (at `/signin/`) keeps a synced copy on the server (Postgres on Supabase), with scrypt-hashed passwords, HttpOnly session cookies, CSRF checks, parameterised SQL and sign-in lockout. Sample workspaces for four sectors are synthetic and labelled as such everywhere, including on exported reports.
+Anyone can try every feature as a guest, but nothing a guest enters is saved. Saving needs an account (at `/signin/`, with the organisation's name and industry): the organisation's workspace is kept in the cloud database (Postgres, through `DATABASE_URL`) with a copy in the browser for speed, synced across devices, with scrypt-hashed passwords, HttpOnly session cookies, CSRF checks, parameterised SQL and sign-in lockout. Sample workspaces for four sectors are synthetic and labelled as such everywhere, including on exported reports.
 
 TEMT was the first platform in India certified to ISO 14083 (December 2024) and holds ISO/IEC 27001:2022. Those certifications apply to the certified platform and its stated scope; this rebuild follows the same method and factors.
 
@@ -62,7 +62,7 @@ Each calculated leg records what ISO 14083 asks a report to state: transport act
 
 ## Deployment
 
-[render.yaml](render.yaml) deploys the static site to Render's CDN and the API as a free Node service; the site proxies `/api` to the API so sessions stay first-party. Both deploy from `main` after GitHub Actions passes. Set `DATABASE_URL` to the Supabase session-pooler connection string on the API to keep accounts across restarts. See the [deployment guide](docs/deployment.md).
+[render.yaml](render.yaml) deploys the static site to Render's CDN and the API as a free Node service; the site proxies `/api` to the API so sessions stay first-party. Both deploy from `main` after GitHub Actions passes. Set `DATABASE_URL` on the API to a Postgres connection string (Neon's free plan is recommended) to keep accounts across restarts. See the [deployment guide](docs/deployment.md).
 
 ## Sources
 

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import {
-  AIR_DISTANCE_ADJUSTMENT_KM, AIR_SHORT_HAUL_LIMIT_KM, airIntensity, ENGINE_V2_VERSION, EV_ENERGY_PROXY_KWH_PER_TKM, FUELS,
+  AIR_DISTANCE_ADJUSTMENT_KM, AIR_SHORT_HAUL_LIMIT_KM, airIntensity, ENGINE_V2_VERSION, EV_CHARGING_LOSS, EV_DISTANCE_UPLIFT, EV_ENERGY_PROXY_KWH_PER_TKM, FUELS,
   HUB_TYPES, INDIA_ELECTRIC_TRUCKS, INDIA_GRID_KG_PER_KWH, IWW_VESSELS, MODE_LABELS, RAIL_FACTORS, REEFER_UPLIFT, ROAD_CLASSES, ROAD_FACTORS,
   SEA_DISTANCE_ADJUSTMENT, TEMT_COURIER, TRADE_LANES, VESSELS,
 } from "./library.js";
@@ -185,6 +185,7 @@ export function calculateLeg(input: LegInput, factorSet: FactorSetId = "temt"): 
     const share = input.allocationShare ?? 1;
     if (!(share > 0 && share <= 1)) throw new CalculationError("Allocation share must be greater than 0 and at most 100%.", "allocationShare");
     let kwh: number;
+    let evRow: string | undefined;
     if (input.energyKwh !== undefined) {
       kwh = positive(input.energyKwh, "energyKwh", "Electricity use") * share;
       trace.push(`Measured electricity: ${num(input.energyKwh)} kWh${share < 1 ? ` × ${num(share * 100, 1)}% allocation` : ""}`);
@@ -196,19 +197,19 @@ export function calculateLeg(input: LegInput, factorSet: FactorSetId = "temt"): 
       if (proxy === undefined) throw new CalculationError("There is no default energy use for this electric vehicle. Use the fuel-based method with the kWh from charging records.", "energyKwh");
       positive(distanceKm, "distanceKm", "Distance");
       kwh = proxy * tonnes * distanceKm;
-      const indian = INDIA_ELECTRIC_TRUCKS[vehicleClass];
-      if (indian) {
-        trace.push(`Estimated electricity: ${num(tonnes)} t × ${num(distanceKm)} km × ${proxy} kWh/t-km = ${num(kwh)} kWh (GLEC v3.3 Indian electric truck, ${indian.row}: ${indian.kwhPerTkm} kWh/t-km at the vehicle, plus 10% charging loss and 5% out-of-route distance)`);
-        warnings.push("Electric-truck energy is GLEC v3.3's Indian default for this class, from manufacturer specifications and industry pilots. Replace it with measured kWh from charging records when available.");
-      } else {
-        trace.push(`Estimated electricity: ${num(tonnes)} t × ${num(distanceKm)} km × ${proxy} kWh/t-km = ${num(kwh)} kWh`);
-        warnings.push("GLEC v3.3 publishes no Indian electric value for this class, so energy is estimated from GLEC v3.2 Table 11 adjusted to Indian truck loading. Replace it with measured kWh from charging records when available.");
-      }
+      const truck = INDIA_ELECTRIC_TRUCKS[vehicleClass]!;
+      evRow = `Table 13a, ${truck.row}${truck.nearest ? " (nearest published row)" : ""}, with Indian grid electricity`;
+      trace.push(`Energy use: GLEC v3.3 Table 13a, ${truck.row}${truck.nearest ? " (nearest published row for this class)" : ""}: ${truck.kwhPerTkm} kWh/t-km at the vehicle; with the ${EV_CHARGING_LOSS * 100}% charging loss and ${EV_DISTANCE_UPLIFT * 100}% out-of-route distance included in Table 13a, ${num(proxy, 4)} kWh/t-km drawn from the grid`);
+      trace.push(`Electricity: ${num(tonnes)} t × ${num(distanceKm)} km × ${num(proxy, 4)} kWh/t-km = ${num(kwh)} kWh`);
+      warnings.push(`Electric-truck energy is GLEC v3.3's Indian default (Table 13a, ${truck.row}${truck.nearest ? ", the nearest published row" : ""}), from manufacturer specifications and industry pilots. Replace it with measured kWh from charging records when available.`);
     }
     wttKg = kwh * grid;
     const custom = input.gridKgPerKwh !== undefined;
-    factor = { label: custom ? "Electricity (user-supplied factor)" : "Grid electricity, India", wtt: grid, ttw: 0, unit: "kg CO₂e/kWh", source: "cea-22", sourceTitle: SOURCES["cea-22"].title, ref: custom ? "User-supplied" : "FY 2025–26 at the point of use (GLEC v3.3 Indian method)" };
-    trace.push(`Electricity factor: ${grid} kg CO₂e/kWh (${custom ? "user-supplied, for example a renewable supply contract" : "CEA V22.0 all-India average for FY 2025–26, 0.675 at generation, with transmission and distribution losses and upstream fuel production, as in GLEC v3.3"}). Tank-to-wheel emissions are zero.`);
+    factor = evRow && !custom
+      ? { label: "Battery-electric truck on Indian grid electricity", wtt: grid, ttw: 0, unit: "kg CO₂e/kWh", source: "glec-3.3", sourceTitle: SOURCES["glec-3.3"].title, ref: evRow }
+      : { label: custom ? "Electricity (user-supplied factor)" : "Grid electricity, India", wtt: grid, ttw: 0, unit: "kg CO₂e/kWh", source: "cea-22", sourceTitle: SOURCES["cea-22"].title, ref: custom ? "User-supplied" : "FY 2025–26 at the point of use (GLEC v3.3 Indian method)" };
+    trace.push(`Electricity factor: ${grid} kg CO₂e/kWh, counted as well-to-tank (${custom ? "user-supplied, for example a renewable supply contract" : "CEA V22.0 all-India average for FY 2025–26: 0.675 kg CO₂/kWh at generation, plus transmission and distribution losses and upstream fuel production, as in GLEC v3.3 = 0.907 at the point of use"})`);
+    trace.push(`Well-to-tank: ${num(kwh)} kWh × ${grid} = ${num(wttKg)} kg CO₂e. Tank-to-wheel: 0 kg (electric vehicles burn no fuel on board)`);
     if (input.mode === "road" && input.vehicleClass) trace.unshift(`Vehicle: ${describeRoadClass(input.vehicleClass)}, battery-electric`);
   } else {
     positive(distanceKm, "distanceKm", "Distance");
@@ -294,7 +295,7 @@ export function calculateLeg(input: LegInput, factorSet: FactorSetId = "temt"): 
 }
 
 function t(wtt: number, ttw: number): Intensity {
-  return { wtt, ttw, source: "temt", ref: "Vessel table (WTT = TTW ÷ 5)" };
+  return { wtt, ttw, source: "temt", ref: "sea factor by vessel type and size; well-to-tank taken as one fifth of tank-to-wheel" };
 }
 
 export function calculateHub(input: HubInput, _factorSet: FactorSetId = "temt"): HubResult {

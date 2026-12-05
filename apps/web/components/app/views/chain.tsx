@@ -1,9 +1,9 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import { AlertTriangle, Anchor, ArrowRight, Building2, ChevronDown, Flag, LoaderCircle, MapPinned, Package, PencilLine, Plane, Plus, Save, Ship, TrainFront, Trash2, Truck, Waves } from "lucide-react";
-import { calculateShipment, nearestPort, suggestTradeLane, HUB_TYPES, IWW_VESSELS, MODE_LABELS, ROAD_CLASSES, TEU_LOADS, TRADE_LANES, VESSELS, type HubInput, type HubTypeId, type LegInput, type RoadClassId, type RoadFuel, type TransportMode } from "@temt/calculator";
+import { calculateShipment, nearestPort, DEFAULT_CONTAINER_VESSEL_ID, DEFAULT_VESSEL_ID, HUB_TYPES, IWW_VESSELS, MODE_LABELS, ROAD_CLASSES, type HubInput, type HubTypeId, type LegInput, type RoadClassId, type RoadFuel, type TransportMode } from "@temt/calculator";
 import { buildRecord } from "@/lib/builders";
 import { emissions, emissionsText, fmt, formatDate, todayIso } from "@/lib/format";
 import { MODE_PLACE_KINDS, compactLabel, stationPlace, estimateDistance, hasCoords, measureDistance, nearestAirport, nearestTerminal, placeFitsMode, portPlace, type DistanceEstimate, type Place, type PlaceKind } from "@/lib/places";
@@ -11,6 +11,10 @@ import { loadStations, nearestStation } from "@/lib/rail";
 import { type LegMeta, type PaidBy, type ShipmentRecord } from "@/lib/records";
 import { actions, getState, useSettings, useStore } from "@/lib/store";
 import { PlaceInput } from "../place-input";
+import { VesselPicker } from "../vessel-picker";
+import { RouteMap, type MapLeg, type MapStop } from "../route-map";
+import { CalcTabs } from "../calc-tabs";
+import { saveOrAsk } from "../guest";
 import { StageBar } from "../charts";
 import { CalculationBasis, DISTANCE_LABELS } from "../basis";
 import { Field, Modal, NumberInput, PageHeader, Segmented, Select, Toggle, cx, useToast } from "../../ui";
@@ -53,7 +57,7 @@ type Estimate = DistanceEstimate | "loading" | undefined;
 const MAX_LEGS = 12;
 let counter = 0;
 const uid = () => (counter += 1);
-const newLeg = (mode: TransportMode, patch: Partial<ChainLeg> = {}): ChainLeg => ({ id: uid(), mode, source: "route", vehicleClass: "gvw-30-50", fuel: "diesel", airService: "unknown", seaBasis: "lane", tonnesPerTeu: 10, vesselId: VESSELS[8]!.id, iwwVesselId: "mv-85-110", ...patch });
+const newLeg = (mode: TransportMode, patch: Partial<ChainLeg> = {}): ChainLeg => ({ id: uid(), mode, source: "route", vehicleClass: "gvw-30-50", fuel: "diesel", airService: "unknown", seaBasis: "vessel", tonnesPerTeu: 10, vesselId: DEFAULT_VESSEL_ID, iwwVesselId: "mv-85-110", ...patch });
 const newStop = (patch: Partial<Stop> = {}): Stop => ({ id: uid(), handling: "transshipment", ...patch });
 const transfer = () => newStop({ suggest: true });
 
@@ -113,14 +117,15 @@ async function suggestPlace(anchor: Place & { lat: number; lon: number }, modes:
 function useLegEstimates(stops: Stop[], legs: ChainLeg[]): Estimate[] {
   const [rail, setRail] = useState<Record<string, DistanceEstimate | null>>({});
   const keys = legs.map((_, i) => { const a = placeKey(stops[i]?.place), b = placeKey(stops[i + 1]?.place); return a && b ? `${a}>${b}` : ""; });
-  const pending = legs.map((leg, i) => (leg.mode === "rail" && keys[i] && !(keys[i]! in rail) ? keys[i] : "")).filter(Boolean).join("|");
+  const measured = (mode: ChainLeg["mode"]) => mode === "rail" || mode === "sea";
+  const pending = legs.map((leg, i) => (measured(leg.mode) && keys[i] && !(`${leg.mode}:${keys[i]}` in rail) ? `${leg.mode}:${keys[i]}` : "")).filter(Boolean).join("|");
   useEffect(() => {
     if (!pending) return;
     let cancelled = false;
     legs.forEach((leg, i) => {
-      const key = keys[i];
-      if (leg.mode !== "rail" || !key || key in rail) return;
-      measureDistance("rail", stops[i]!.place, stops[i + 1]!.place)
+      const key = keys[i] ? `${leg.mode}:${keys[i]}` : "";
+      if (!measured(leg.mode) || !key || key in rail) return;
+      measureDistance(leg.mode as "rail" | "sea", stops[i]!.place, stops[i + 1]!.place)
         .then((estimate) => { if (!cancelled) setRail((current) => ({ ...current, [key]: estimate ?? null })); }, () => { if (!cancelled) setRail((current) => ({ ...current, [key]: null })); });
     });
     return () => { cancelled = true; };
@@ -129,8 +134,9 @@ function useLegEstimates(stops: Stop[], legs: ChainLeg[]): Estimate[] {
     const key = keys[i];
     if (!key) return undefined;
     const from = stops[i]!.place, to = stops[i + 1]!.place;
-    if (leg.mode !== "rail") return estimateDistance(leg.mode, from, to);
-    return key in rail ? rail[key] ?? estimateDistance("rail", from, to) : "loading";
+    if (!measured(leg.mode)) return estimateDistance(leg.mode, from, to);
+    const stored = `${leg.mode}:${key}`;
+    return stored in rail ? rail[stored] ?? estimateDistance(leg.mode, from, to) : "loading";
   });
 }
 
@@ -220,8 +226,9 @@ export function ChainView() {
     setLegs(record.input.legs.map((item, i) => newLeg(item.mode, {
       source: (record.legMeta[i]?.distanceMethod ?? "user") === "user" ? "manual" : "route", manualKm: item.distanceKm,
       vehicleClass: item.vehicleClass ?? "gvw-30-50", fuel: item.fuel === "petrol" || item.fuel === "cng" ? item.fuel : "diesel", courierLeg: item.courierLeg,
-      airService: item.airService ?? "unknown", seaBasis: item.seaBasis ?? "lane", tradeLane: item.tradeLane, tonnesPerTeu: item.tonnesPerTeu ?? 10,
-      vesselId: item.vesselId ?? VESSELS[8]!.id, iwwVesselId: item.iwwVesselId ?? "mv-85-110",
+      // Shipments saved by trade lane open as a container ship: TEMT now measures sea legs by vessel type and size.
+      airService: item.airService ?? "unknown", seaBasis: "vessel", tonnesPerTeu: item.tonnesPerTeu ?? 10,
+      vesselId: item.vesselId ?? (item.seaBasis === "lane" ? DEFAULT_CONTAINER_VESSEL_ID : DEFAULT_VESSEL_ID), iwwVesselId: item.iwwVesselId ?? "mv-85-110",
     })));
     setWeight(record.input.legs[0]?.tonnes);
     setRefrigerated(record.input.legs.some((item) => item.refrigerated));
@@ -259,6 +266,16 @@ export function ChainView() {
   }, [focusStop]);
 
   const estimates = useLegEstimates(stops, legs);
+  const chainMap = useMemo(() => {
+    const at = stops.map((stop) => (stop.place && hasCoords(stop.place) ? { lat: stop.place.lat, lon: stop.place.lon } : undefined));
+    const mapStops: MapStop[] = stops.flatMap((stop, i) => (at[i] ? [{ ...at[i]!, label: stop.place!.label, role: i === 0 ? "origin" as const : i === stops.length - 1 ? "destination" as const : "stop" as const }] : []));
+    if (mapStops.length < 2) return undefined;
+    const mapLegs: MapLeg[] = legs.flatMap((item, i) => {
+      const from = at[i], to = at[i + 1], estimate = estimates[i];
+      return from && to ? [{ mode: item.mode, from, to, path: item.source === "route" && typeof estimate === "object" ? estimate.path : undefined }] : [];
+    });
+    return { stops: mapStops, legs: mapLegs };
+  }, [stops, legs, estimates]);
   const handling = stops.map((stop, i) => (i === 0 || i === stops.length - 1 ? "none" : stop.handlingEdited ? stop.handling : suggestedHandling(legs[i - 1]?.mode, legs[i]?.mode)));
   const kms = legs.map((item, i) => { const estimate = estimates[i]; return item.source === "manual" ? item.manualKm : typeof estimate === "object" ? Math.max(1, Math.round(estimate.km)) : undefined; });
   const tonnes = weight === undefined ? undefined : weightUnit === "kg" ? weight / 1000 : weight;
@@ -331,7 +348,7 @@ export function ChainView() {
       const base: LegInput = { mode: item.mode, tonnes, distanceKm: kms[i] };
       if (item.mode === "road") return { ...base, vehicleClass: item.vehicleClass, fuel: item.fuel, refrigerated, courierLeg: item.courierLeg };
       if (item.mode === "air") return { ...base, airService: item.airService, airScope: from?.country && to?.country && (from.country !== "IN" || to.country !== "IN") ? "international" : "domestic" };
-      if (item.mode === "sea") return { ...base, seaBasis: item.seaBasis, tradeLane: item.tradeLane ?? suggestTradeLane(from?.country, to?.country), containerType: refrigerated ? "reefer" : "dry", tonnesPerTeu: item.tonnesPerTeu, vesselId: item.vesselId };
+      if (item.mode === "sea") return { ...base, seaBasis: "vessel", vesselId: item.vesselId };
       if (item.mode === "iww") return { ...base, iwwVesselId: item.iwwVesselId };
       return base;
     });
@@ -347,7 +364,7 @@ export function ChainView() {
   const result = calculation?.result;
   const headline = result ? emissions(result.wtwKg) : null;
 
-  const commit = (record: ShipmentRecord, replace?: ShipmentRecord) => {
+  const commit = (record: ShipmentRecord, replace?: ShipmentRecord) => saveOrAsk(() => {
     if (replace) {
       actions.updateShipment(replace.id, { ...record, id: replace.id, createdAt: replace.createdAt, source: replace.source });
       toast({ tone: "ok", message: `Updated ${record.ref}: ${emissionsText(result!.wtwKg)}.`, action: { label: "View", onClick: () => router.push("/app/shipments/") } });
@@ -356,7 +373,7 @@ export function ChainView() {
     }
     actions.addShipments([record]);
     toast({ tone: "ok", message: `Saved ${record.ref}: ${emissionsText(result!.wtwKg)}.`, action: { label: "View", onClick: () => router.push("/app/shipments/") } });
-  };
+  }, `shipment ${record.ref}`);
   const save = () => {
     if (!calculation) return;
     if (!origin || !destination) { toast({ tone: "warn", message: "Choose the origin and destination to save this chain." }); return; }
@@ -378,6 +395,7 @@ export function ChainView() {
   const between = stops.length - 2;
   return (
     <div>
+      {!editing && <CalcTabs />}
       <PageHeader eyebrow={editing ? `Editing ${editing.ref}` : "Transport chain"} title="Shipments with several stops"
         description="Add a stop wherever the cargo changes vehicle or mode, such as a rail terminal, port, airport or hub. Each leg between two stops has its own mode and distance, and handling at the stops counts too, as ISO 14083 requires." />
 
@@ -462,6 +480,12 @@ export function ChainView() {
               </Fragment>
             );
           })}
+          {chainMap && (
+            <section className="card card-pad animate-rise" aria-label="Route map">
+              <h2 className="mb-3 flex items-center gap-2 text-[14.5px] font-bold"><MapPinned size={16} className="text-maroon-600" aria-hidden="true" /> The chain on the map</h2>
+              <RouteMap stops={chainMap.stops} legs={chainMap.legs} height={320} caption="Each leg in its mode's colour. Rail and sea legs follow the measured track and sea lanes, flights the great circle; dashed lines join the ends of road legs. Click the map to zoom with the scroll wheel." />
+            </section>
+          )}
         </div>
 
         {/* On wide screens the total and Save stay in view while the breakdown scrolls between them. */}
@@ -535,7 +559,6 @@ export function ChainView() {
 /** One leg: its mode, its distance (calculated from the stops or entered), and only the options that mode needs. */
 function LegEditor({ index, leg, from, to, fromName, toName, misfit, estimate, kg, onChange, onAdd, canAdd, fixed }: { index: number; leg: ChainLeg; from?: Place; to?: Place; fromName: string; toName: string; misfit?: string; estimate: Estimate; kg?: number; onChange: (patch: Partial<ChainLeg>) => void; onAdd: () => void; canAdd: boolean; fixed: boolean }) {
   const Icon = MODE_ICON[leg.mode];
-  const lane = leg.tradeLane ?? suggestTradeLane(from?.country, to?.country);
   return (
     <div className="ml-[1.375rem] border-l-2 border-dashed pl-5" style={{ borderColor: `var(--mode-${leg.mode})` }}>
       <section className="panel grid gap-4 p-4" aria-label={`Leg ${index + 1}`}>
@@ -566,7 +589,7 @@ function LegEditor({ index, leg, from, to, fromName, toName, misfit, estimate, k
           {leg.source === "manual" ? (
             <div className="max-w-[260px]"><NumberInput ariaLabel={`Leg ${index + 1} distance in km`} value={leg.manualKm} onChange={(manualKm) => onChange({ manualKm })} suffix="km" placeholder="From a trip sheet or invoice" /></div>
           ) : estimate === "loading" ? (
-            <p className="flex items-center gap-2 text-[13px] text-grey-600"><LoaderCircle size={14} className="animate-spin" aria-hidden="true" /> Finding the rail route…</p>
+            <p className="flex items-center gap-2 text-[13px] text-grey-600"><LoaderCircle size={14} className="animate-spin" aria-hidden="true" /> Finding the {leg.mode === "sea" ? "sea" : "rail"} route…</p>
           ) : estimate ? (
             <p className="text-[13px] leading-relaxed text-grey-700"><span className="num font-bold text-ink">{fmt(Math.max(1, estimate.km), 0)} km</span> · {DISTANCE_LABELS[estimate.method]}</p>
           ) : (
@@ -580,15 +603,7 @@ function LegEditor({ index, leg, from, to, fromName, toName, misfit, estimate, k
             <Field label="Fuel"><Segmented ariaLabel={`Leg ${index + 1} fuel`} value={leg.fuel} onChange={(fuel) => onChange({ fuel })} options={[{ value: "diesel", label: "Diesel" }, { value: "cng", label: "CNG" }, { value: "petrol", label: "Petrol" }]} /></Field>
           </div>
         )}
-        {leg.mode === "sea" && (
-          <div className="grid items-start gap-3 md:grid-cols-2">
-            <Field label="Shipped as"><Segmented ariaLabel={`Leg ${index + 1} sea basis`} value={leg.seaBasis} onChange={(seaBasis) => onChange({ seaBasis })} options={[{ value: "lane", label: "Container" }, { value: "vessel", label: "Bulk, tanker or other vessel" }]} /></Field>
-            {leg.seaBasis === "lane" ? <>
-              <Field label="Trade lane" hint={leg.tradeLane ? undefined : "Suggested from the ports"}><Select ariaLabel={`Leg ${index + 1} trade lane`} value={lane} onChange={(tradeLane) => onChange({ tradeLane })} options={TRADE_LANES.map((item) => ({ value: item.id, label: item.label }))} /></Field>
-              <Field label="Cargo per container (TEU)"><Select ariaLabel={`Leg ${index + 1} cargo per TEU`} value={String(leg.tonnesPerTeu)} onChange={(value) => onChange({ tonnesPerTeu: Number(value) })} options={TEU_LOADS.map((item) => ({ value: String(item.tonnes), label: `${item.label}, ${fmt(item.tonnes, 1)} t per TEU` }))} /></Field>
-            </> : <Field label="Vessel type and size"><Select ariaLabel={`Leg ${index + 1} vessel`} value={leg.vesselId} onChange={(vesselId) => onChange({ vesselId })} options={VESSELS.map((vessel) => ({ value: vessel.id, label: `${vessel.type}, ${vessel.size}` }))} /></Field>}
-          </div>
-        )}
+        {leg.mode === "sea" && <VesselPicker labelPrefix={`Leg ${index + 1} `} value={leg.vesselId} onChange={(vesselId) => onChange({ seaBasis: "vessel", vesselId })} />}
         {leg.mode === "iww" && (
           <Field label="Inland vessel"><Select ariaLabel={`Leg ${index + 1} vessel`} value={leg.iwwVesselId} onChange={(iwwVesselId) => onChange({ iwwVesselId })} options={IWW_VESSELS.map((vessel) => ({ value: vessel.id, label: vessel.label }))} /></Field>
         )}

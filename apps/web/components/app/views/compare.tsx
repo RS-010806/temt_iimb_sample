@@ -3,16 +3,22 @@
 import { useEffect, useState } from "react";
 import { ArrowRightLeft, Award, Loader2, Plane, Save, Ship, TrainFront, Truck } from "lucide-react";
 import { MODE_LABELS, ROAD_CLASSES, type RoadClassId } from "@temt/calculator";
-import { buildAlternatives, buildRecord, type Alternative } from "@/lib/builders";
+import { buildAlternatives, buildRecord, vehicleForTonnes, type Alternative } from "@/lib/builders";
+import { readHandoff, saveHandoff } from "@/lib/handoff";
 import { emissions, emissionsText, fmt, pct } from "@/lib/format";
-import { resolvePlace, type Place } from "@/lib/places";
+import { resolvePlace, type Place, type PlaceKind } from "@/lib/places";
 import { actions, useSettings } from "@/lib/store";
 import { PlaceInput } from "../place-input";
+import { CalcTabs } from "../calc-tabs";
+import { saveOrAsk } from "../guest";
 import { StageBar } from "../charts";
 import { Field, NumberInput, PageHeader, Select, Toggle, cx, useToast } from "../../ui";
 
 const ICONS = { road: Truck, rail: TrainFront, air: Plane, sea: Ship };
 const COLORS = { road: "var(--mode-road)", rail: "var(--mode-rail)", air: "var(--mode-air)", sea: "var(--mode-sea)" };
+/** Door to door from any place TEMT can locate: towns, PIN codes, localities, railway stations, ports and airports. */
+const KINDS: PlaceKind[] = ["city", "pin", "station", "port", "airport"];
+const truckName = (id: RoadClassId) => { const item = ROAD_CLASSES.find((road) => road.id === id)!; return `${item.label} (${item.gvw} GVW)`; };
 
 export function CompareView() {
   const settings = useSettings();
@@ -26,13 +32,20 @@ export function CompareView() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
+  // The places chosen on Calculate (or on an earlier visit to this page) arrive exactly as chosen, stations included.
+  const [ready, setReady] = useState(false);
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const a = params.get("from"), b = params.get("to"), t = Number(params.get("t"));
-    if (t > 0) setTonnes(t);
-    if (a) resolvePlace(a).then((place) => place && setFrom(place));
-    if (b) resolvePlace(b).then((place) => place && setTo(place));
+    const handoff = readHandoff();
+    const matches = (place: Place | undefined, label: string | null) => !!place && (!label || place.label === label);
+    if (t > 0) setTonnes(t); else if (handoff?.tonnes) setTonnes(handoff.tonnes);
+    if (matches(handoff?.from, a)) setFrom(handoff!.from); else if (a) resolvePlace(a, KINDS).then((place) => place && setFrom(place));
+    if (matches(handoff?.to, b)) setTo(handoff!.to); else if (b) resolvePlace(b, KINDS).then((place) => place && setTo(place));
+    setReady(true);
   }, []);
+  useEffect(() => { if (ready) saveHandoff({ from, to, tonnes }); }, [ready, from, to, tonnes]);
+  const autoTruck = tonnes ? vehicleForTonnes(tonnes) : undefined;
 
   useEffect(() => {
     if (!from || !to || !tonnes) { setOptions(null); return; }
@@ -51,22 +64,27 @@ export function CompareView() {
 
   const save = (option: Alternative) => {
     if (!from || !to) return;
+    saveOrAsk(() => {
     actions.addShipments([buildRecord({ origin: from, destination: to, kind: option.input.legs.length > 1 ? "chain" : "single", legs: option.input.legs, legMeta: option.legMeta, hubs: option.input.hubs, source: "compare", notes: option.label })]);
     toast({ tone: "ok", message: `Saved the ${option.label.toLowerCase()} option to shipments.` });
+    }, `the ${option.label.toLowerCase()} option`);
   };
 
   return (
     <div>
+      <CalcTabs />
       <PageHeader eyebrow="Compare modes" title="Which way should this freight move?" description="Door-to-door options for the same cargo and route, including road drayage to rail terminals, airports and ports, ranked by well-to-wheel emissions." />
       <section className="card card-pad mb-6 animate-rise" data-tour="compare-form">
         <div className="grid items-start gap-3 lg:grid-cols-[1fr_auto_1fr_200px]">
-          <Field label="Origin"><PlaceInput value={from} onChange={setFrom} ariaLabel="Origin" /></Field>
+          <Field label="Origin"><PlaceInput value={from} onChange={setFrom} ariaLabel="Origin" kinds={KINDS} placeholder="City, PIN code, station or port" /></Field>
           <button type="button" className="btn btn-ghost btn-icon justify-self-center lg:mt-[26px]" onClick={() => { setFrom(to); setTo(from); }} aria-label="Swap origin and destination"><ArrowRightLeft size={17} /></button>
-          <Field label="Destination"><PlaceInput value={to} onChange={setTo} ariaLabel="Destination" /></Field>
+          <Field label="Destination"><PlaceInput value={to} onChange={setTo} ariaLabel="Destination" kinds={KINDS} placeholder="City, PIN code, station or port" /></Field>
           <Field label="Cargo weight"><NumberInput value={tonnes} onChange={setTonnes} suffix="TON" ariaLabel="Cargo tonnes" /></Field>
         </div>
         <div className="mt-4 grid items-start gap-4 border-t border-stone-200 pt-4 md:grid-cols-2">
-          <Field label="Truck for road legs"><Select value={vehicle} onChange={setVehicle} options={[{ value: "auto", label: "Automatic, fits the cargo" }, ...ROAD_CLASSES.map((item) => ({ value: item.id, label: `${item.label} (${item.gvw})` }))]} /></Field>
+          <Field label="Truck for road legs" hint={vehicle === "auto" && autoTruck ? `For ${fmt(tonnes!, 1)} t: ${truckName(autoTruck)}. Smaller loads go in smaller trucks, which emit more per tonne-km, so ten times less cargo does not mean ten times less CO₂e. Choose one truck to compare loads like for like.` : undefined}>
+            <Select value={vehicle} onChange={setVehicle} options={[{ value: "auto", label: autoTruck ? `Automatic: ${truckName(autoTruck)}` : "Automatic, fits the cargo" }, ...ROAD_CLASSES.map((item) => ({ value: item.id, label: `${item.label} (${item.gvw})` }))]} />
+          </Field>
           <Field label="Temperature control"><div className="flex min-h-[42px] items-center"><Toggle checked={refrigerated} onChange={setRefrigerated} label="Refrigerated cargo" /></div></Field>
         </div>
       </section>
@@ -109,6 +127,10 @@ export function CompareView() {
                     ))}
                     {option.result.hubs.length > 0 && <li className="flex items-center justify-between gap-3 text-grey-600"><span>{option.result.hubs.length} terminal handlings</span><span className="num">{emissionsText(option.result.hubKg)}</span></li>}
                   </ol>
+                  {(() => {
+                    const trucks = [...new Set(option.input.legs.filter((leg) => leg.mode === "road" && leg.vehicleClass).map((leg) => leg.vehicleClass!))];
+                    return trucks.length > 0 && <p className="mt-3 flex items-start gap-2 rounded-lg bg-stone-50 px-3 py-2 text-[12.5px] text-grey-700"><Truck size={14} className="mt-0.5 shrink-0 text-grey-500" aria-hidden="true" /><span><span className="font-semibold text-ink">Truck:</span> {trucks.map(truckName).join(", ")}{option.id === "road" && <> · {fmt(option.result.intensityG, 1)} g CO₂e per tonne-km</>}</span></p>;
+                  })()}
                   <p className="mt-3 text-[12px] leading-relaxed text-grey-500">{option.notes[0]}</p>
                   <div className="mt-4 flex items-center justify-between gap-3 border-t border-stone-200 pt-4">
                     <span className="num text-[13px] text-grey-600">{fmt(option.result.intensityG, 1)} g/t-km · {fmt(option.result.distanceKm, 0)} km</span>

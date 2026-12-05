@@ -193,6 +193,10 @@ const v = (type: string, size: string, glec?: [number, number], temtTtw?: number
   type, size, ...(glec ? { glec: { wtt: glec[0], ttw: glec[1] } } : {}), ...(temtTtw !== undefined ? { temtTtw } : {}),
 });
 
+/** Default vessels when only the voyage is known: a coastal container feeder and, for other cargo, a general cargo ship. */
+export const DEFAULT_CONTAINER_VESSEL_ID = "container-ship-1-000-1-999-teu";
+export const DEFAULT_VESSEL_ID = "general-cargo-10-000-19-999-dwt";
+
 export const VESSELS: readonly Vessel[] = Object.freeze([
   v("Bulk carrier", "0–9,999 dwt", [5.6, 26.5], 0.02424),
   v("Bulk carrier", "10,000–34,999 dwt", [1.5, 7.3], 0.00691),
@@ -297,51 +301,53 @@ export interface Fuel {
 }
 
 export const FUELS: Readonly<Record<FuelId, Fuel>> = Object.freeze({
-  diesel: { id: "diesel", label: "Diesel (HSD)", ttw: 3.24, wtw: 4.21, unit: "kg", density: 0.83, source: "glec-3.3", ref: "Module 1, Indian sources" },
-  petrol: { id: "petrol", label: "Petrol", ttw: 3.15, wtw: 4.16, unit: "kg", density: 0.71, source: "glec-3.3", ref: "Module 1, Indian sources" },
-  cng: { id: "cng", label: "Compressed natural gas", ttw: 2.86, wtw: 3.2, unit: "kg", source: "glec-3.3", ref: "Module 1, Indian sources" },
-  jet: { id: "jet", label: "Jet kerosene (Jet A-1)", ttw: 3.18, wtw: 3.84, unit: "kg", density: 0.802, source: "glec-3.3", ref: "Module 1, air fuel" },
-  vlsfo: { id: "vlsfo", label: "Heavy fuel oil (VLSFO)", ttw: 3.16, wtw: 3.84, unit: "kg", source: "glec-3.3", ref: "Module 1, marine fuel" },
-  mgo: { id: "mgo", label: "Marine diesel / gas oil", ttw: 3.26, wtw: 4.01, unit: "kg", source: "glec-3.3", ref: "Module 1, marine fuel" },
-  "lng-marine": { id: "lng-marine", label: "LNG (marine, default engine)", ttw: 3.73, wtw: 4.61, unit: "kg", source: "glec-3.3", ref: "Module 1, marine fuel" },
+  diesel: { id: "diesel", label: "Diesel (HSD)", ttw: 3.24, wtw: 4.21, unit: "kg", density: 0.83, source: "glec-3.3", ref: "Module 1, GHG emission factors: Indian sources, p. 81" },
+  petrol: { id: "petrol", label: "Petrol", ttw: 3.15, wtw: 4.16, unit: "kg", density: 0.71, source: "glec-3.3", ref: "Module 1, GHG emission factors: Indian sources, p. 81" },
+  cng: { id: "cng", label: "Compressed natural gas", ttw: 2.86, wtw: 3.2, unit: "kg", source: "glec-3.3", ref: "Module 1, GHG emission factors: Indian sources, p. 81" },
+  jet: { id: "jet", label: "Jet kerosene (Jet A-1)", ttw: 3.18, wtw: 3.84, unit: "kg", density: 0.802, source: "glec-3.3", ref: "Module 1, air fuel emission factors, p. 87" },
+  vlsfo: { id: "vlsfo", label: "Heavy fuel oil (VLSFO)", ttw: 3.16, wtw: 3.84, unit: "kg", source: "glec-3.3", ref: "Module 1, marine fuel emission factors, p. 85" },
+  mgo: { id: "mgo", label: "Marine diesel / gas oil", ttw: 3.26, wtw: 4.01, unit: "kg", source: "glec-3.3", ref: "Module 1, marine fuel emission factors, p. 85" },
+  "lng-marine": { id: "lng-marine", label: "LNG (marine, default engine)", ttw: 3.73, wtw: 4.61, unit: "kg", source: "glec-3.3", ref: "Module 1, marine fuel emission factors, p. 85" },
   electricity: { id: "electricity", label: "Grid electricity (India)", ttw: 0, wtw: INDIA_GRID_KG_PER_KWH, unit: "kWh", source: "cea-22", ref: "FY 2025–26 at the point of use (GLEC v3.3 Indian method)" },
 });
 
 /**
- * GLEC v3.3 Indian electric-truck values (Table 13a): manufacturer specifications and industry pilots, with
- * TCI–IIMB load factors and empty running. The WTW intensity includes a 10% charging loss, +5% distance and grid
- * electricity at the point of use (CEA V22.0). Each TEMT class takes the row with its own operating assumptions.
+ * GLEC v3.3 Indian electric-truck values (Table 13a, p. 108): manufacturer specifications and industry pilots, with
+ * TCI–IIMB load factors and empty running. Tank-to-wheel is zero; the whole intensity is well-to-tank (electricity
+ * generation, transmission and distribution losses and upstream fuel production), and it includes a 10% charging loss
+ * and +5% distance. Each TEMT class takes the Table 13a row with its own operating assumptions; the heavy rigid
+ * classes, which Table 13a does not list separately, take the nearest published row (`nearest`). No electric value is
+ * derived from diesel.
  */
-export interface ElectricTruck { row: string; kwhPerTkm: number; wtwG: number; loadFactor: number; emptyRunning: number }
+export interface ElectricTruck { row: string; kwhPerTkm: number; wtwG: number; loadFactor: number; emptyRunning: number; nearest?: boolean }
+const EV_ROWS = {
+  lt35: { row: "Rigid truck <3.5 t GVW", kwhPerTkm: 0.132, wtwG: 138.3, loadFactor: 0.83, emptyRunning: 0.109 },
+  r35to12: { row: "Rigid truck 3.5–12 t GVW", kwhPerTkm: 0.128, wtwG: 133.9, loadFactor: 0.7958, emptyRunning: 0.1082 },
+  r14: { row: "Rigid truck 14 t GVW", kwhPerTkm: 0.123, wtwG: 128.9, loadFactor: 0.788, emptyRunning: 0.108 },
+  r185: { row: "Rigid truck 18.5 t GVW", kwhPerTkm: 0.072, wtwG: 77.1, loadFactor: 0.768, emptyRunning: 0.124 },
+  art55: { row: "Articulated truck 55 t GVW", kwhPerTkm: 0.036, wtwG: 38.7, loadFactor: 0.6721, emptyRunning: 0.133 },
+} as const;
 export const INDIA_ELECTRIC_TRUCKS: Readonly<Partial<Record<RoadClassId, ElectricTruck>>> = Object.freeze({
-  "gvw-3.5": { row: "Rigid truck <3.5 t GVW", kwhPerTkm: 0.132, wtwG: 138.3, loadFactor: 0.83, emptyRunning: 0.109 },
-  "gvw-3-5": { row: "Rigid truck 3.5–12 t GVW", kwhPerTkm: 0.128, wtwG: 133.9, loadFactor: 0.7958, emptyRunning: 0.1082 },
-  "gvw-5-12": { row: "Rigid truck 14 t GVW", kwhPerTkm: 0.123, wtwG: 128.9, loadFactor: 0.788, emptyRunning: 0.108 },
-  "gvw-12-20": { row: "Rigid truck 18.5 t GVW", kwhPerTkm: 0.072, wtwG: 77.1, loadFactor: 0.768, emptyRunning: 0.124 },
-  "trailer-30-60": { row: "Articulated truck 55 t GVW", kwhPerTkm: 0.036, wtwG: 38.7, loadFactor: 0.6721, emptyRunning: 0.133 },
+  "gvw-3.5": EV_ROWS.lt35,
+  "gvw-3-5": EV_ROWS.r35to12,
+  "gvw-5-12": EV_ROWS.r14,
+  "gvw-12-20": EV_ROWS.r185,
+  "gvw-20-30": { ...EV_ROWS.r185, nearest: true },
+  "gvw-30-50": { ...EV_ROWS.art55, nearest: true },
+  "trailer-30-60": EV_ROWS.art55,
 });
 
-/**
- * GLEC v3.3 has no Indian electric value for heavy rigid trucks of 20–50 t. For those two classes TEMT applies GLEC
- * v3.3 Table 11's European ratio of electricity to diesel for the matching rigid class (kWh/t-km over Table 8 diesel
- * kg/t-km) to the diesel use implied by GLEC v3.3's Indian diesel value (Table 13), so the estimate reflects Indian loading.
- */
-export const GLEC_ELECTRIC_REFERENCE: Readonly<Partial<Record<RoadClassId, { kwhPerTkm: number; dieselKgPerTkm: number; europeanClass: string }>>> = Object.freeze({
-  "gvw-20-30": { kwhPerTkm: 0.16, dieselKgPerTkm: 0.037, europeanClass: "Rigid truck 26–40 t" },
-  "gvw-30-50": { kwhPerTkm: 0.16, dieselKgPerTkm: 0.037, europeanClass: "Rigid truck 26–40 t" },
-});
+/** GLEC v3.3 Table 13a's allowances on top of the energy the vehicle uses: 10% charging loss and +5% distance. */
+export const EV_CHARGING_LOSS = 0.1;
+export const EV_DISTANCE_UPLIFT = 0.05;
 
 /**
- * Electricity drawn from the grid per tonne-km for a default electric truck, including charging loss and distance:
- * for GLEC v3.3 classes it reproduces the published WTW intensity at the Indian grid factor.
+ * Electricity drawn from the grid per tonne-km for a default electric truck, including the charging loss and the
+ * distance allowance. At the Indian grid factor it reproduces Table 13a's published intensity exactly
+ * (kWh/t-km × 0.907 = WTT g/t-km ÷ 1000), so the result always equals the published value.
  */
-export const EV_ENERGY_PROXY_KWH_PER_TKM: Readonly<Partial<Record<RoadClassId, number>>> = Object.freeze(Object.fromEntries([
-  ...Object.entries(INDIA_ELECTRIC_TRUCKS).map(([id, truck]) => [id, Math.round((truck!.wtwG / 1000 / INDIA_GRID_KG_PER_KWH) * 10000) / 10000]),
-  ...Object.entries(GLEC_ELECTRIC_REFERENCE).map(([id, reference]) => {
-    const diesel = ROAD_FACTORS.temt[id as RoadClassId]!.diesel!;
-    const indianDieselKgPerTkm = (diesel.wtt + diesel.ttw) / FUELS.diesel.wtw;
-    return [id, Math.round((reference!.kwhPerTkm / reference!.dieselKgPerTkm) * indianDieselKgPerTkm * 1000) / 1000];
-  }),
-]));
+export const EV_ENERGY_PROXY_KWH_PER_TKM: Readonly<Partial<Record<RoadClassId, number>>> = Object.freeze(Object.fromEntries(
+  Object.entries(INDIA_ELECTRIC_TRUCKS).map(([id, truck]) => [id, truck!.wtwG / 1000 / INDIA_GRID_KG_PER_KWH]),
+));
 
 export const MODE_LABELS: Readonly<Record<TransportMode, string>> = Object.freeze({ road: "Road", rail: "Rail", air: "Air", sea: "Sea", iww: "Inland waterway" });

@@ -70,9 +70,10 @@ export const loadRailNetwork = () => (cache.network ??= Promise.all([loadStation
   .catch((error) => { cache.network = undefined; throw error; }));
 
 /** Shortest distance on the rail network between two stations (Dijkstra with a binary heap). */
-function shortestKm(network: Network, from: number, to: number): number | undefined {
-  if (from === to) return 0;
+function shortestKm(network: Network, from: number, to: number): { km: number; path: number[] } | undefined {
+  if (from === to) return { km: 0, path: [from] };
   const best = new Float64Array(network.stations.length).fill(Infinity);
+  const previous = new Int32Array(network.stations.length).fill(-1);
   const heap: [number, number][] = [];
   const push = (item: [number, number]) => {
     heap.push(item);
@@ -100,11 +101,15 @@ function shortestKm(network: Network, from: number, to: number): number | undefi
   push([0, from]);
   while (heap.length) {
     const [distance, node] = pop();
-    if (node === to) return distance;
+    if (node === to) {
+      const path: number[] = [];
+      for (let at = to; at >= 0; at = at === from ? -1 : previous[at]!) path.unshift(at);
+      return { km: distance, path };
+    }
     if (distance > best[node]!) continue;
     for (let e = network.offsets[node]!; e < network.offsets[node + 1]!; e += 1) {
       const next = network.targets[e]!, total = distance + network.km[e]!;
-      if (total < best[next]!) { best[next] = total; push([total, next]); }
+      if (total < best[next]!) { best[next] = total; previous[next] = node; push([total, next]); }
     }
   }
   return undefined;
@@ -124,6 +129,8 @@ export function nearestStation(stations: Station[], place: LatLon): Station & { 
 
 export interface RailRoute {
   km: number;
+  /** The stations along the track, for drawing the route on a map. */
+  path: LatLon[];
   from: Station & { distanceKm: number };
   to: Station & { distanceKm: number };
 }
@@ -136,6 +143,6 @@ export async function railRoute(from: LatLon & { code?: string; kind?: string },
     return exact !== undefined ? { ...network.stations[exact]!, distanceKm: 0 } : nearestStation(network.stations, place);
   };
   const a = resolve(from), b = resolve(to);
-  const km = shortestKm(network, network.index.get(a.code)!, network.index.get(b.code)!);
-  return km === undefined ? undefined : { km, from: a, to: b };
+  const found = shortestKm(network, network.index.get(a.code)!, network.index.get(b.code)!);
+  return found === undefined ? undefined : { km: found.km, path: found.path.map((i) => ({ lat: network.stations[i]!.lat, lon: network.stations[i]!.lon })), from: a, to: b };
 }

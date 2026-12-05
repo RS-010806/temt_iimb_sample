@@ -247,6 +247,18 @@ export function seaRoute(fromPortId: string, toPortId: string): SeaRoute | undef
   return { km, nauticalMiles: km / KM_PER_NAUTICAL_MILE, via };
 }
 
+/** A curated port's offshore approach points (the sea-lane waypoints it connects to), for joining wider networks. */
+export function seaApproach(portId: string): { point: LatLon; km: number }[] {
+  const port = PORT_BY_ID.get(portId);
+  if (!port) return [];
+  return port.attach.map((id) => ({ point: point(id), km: greatCircleKm(port, point(id)) }));
+}
+
+/** The waypoints of a sea route as coordinates, for drawing it on a map. */
+export function seaRoutePoints(fromPortId: string, toPortId: string, via: readonly string[]): LatLon[] {
+  return [fromPortId, ...via, toPortId].map((id) => point(id)).map(({ lat, lon }) => ({ lat, lon }));
+}
+
 /** The nearest port to a location, by great-circle distance. */
 export function nearestPort(location: LatLon, country?: string): Port {
   let best = PORTS[0]!;

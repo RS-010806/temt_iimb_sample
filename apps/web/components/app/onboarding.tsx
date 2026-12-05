@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowRight, Building2, Compass, Database, Factory, FlaskConical, Mountain, Package, Search, ShieldCheck, Truck } from "lucide-react";
 import { actions, useStore } from "@/lib/store";
@@ -50,6 +51,8 @@ export function loadSample(sector: SampleSector) {
   return records.length;
 }
 
+const WELCOMED = "temt:welcomed";
+
 export function Onboarding() {
   const hydrated = useStore((state) => state.hydrated);
   const onboarded = useStore((state) => state.settings.onboarded);
@@ -57,10 +60,16 @@ export function Onboarding() {
   const [step, setStep] = useState<"choose" | "company">("choose");
   const [company, setCompany] = useState<Company | null>(null);
   const [units, setUnits] = useState("Operations");
+  const guest = useStore((state) => state.keeping === "guest");
   const [dismissed, setDismissed] = useState(false);
+  // A guest's settings are not saved, so the welcome would return on every page load: show it once per tab instead,
+  // and not again in the same tab after a guest signs in or creates an account.
+  const [welcomed, setWelcomed] = useState(true);
+  useEffect(() => { try { setWelcomed(sessionStorage.getItem(WELCOMED) === "1"); } catch { setWelcomed(false); } }, []);
+  useEffect(() => { if (dismissed) try { sessionStorage.setItem(WELCOMED, "1"); } catch { /* storage blocked */ } }, [dismissed]);
   const router = useRouter();
   const toast = useToast();
-  const open = hydrated && !onboarded && count === 0 && !dismissed;
+  const open = hydrated && !onboarded && count === 0 && !dismissed && !welcomed;
 
   const close = () => { setDismissed(true); actions.updateSettings({ onboarded: true }); };
   const sample = (sector: SampleSector) => {
@@ -100,7 +109,9 @@ export function Onboarding() {
               <span className="mt-3 inline-flex items-center gap-1 text-sm font-semibold text-maroon-700">Start tour <ArrowRight size={14} aria-hidden="true" /></span>
             </button>
           </div>
-          <p className="flex items-start gap-2 text-xs text-grey-600"><ShieldCheck size={15} className="mt-px shrink-0 text-maroon-600" aria-hidden="true" /> Your workspace is stored privately in this browser. It is only uploaded if you sign in to sync it or run the server check in Settings.</p>
+          <p className="flex items-start gap-2 text-xs text-grey-600"><ShieldCheck size={15} className="mt-px shrink-0 text-maroon-600" aria-hidden="true" /> {guest
+            ? <span>You are trying TEMT as a guest, so nothing is saved. <Link prefetch={false} href="/signin/?mode=signup&next=/app/" className="font-semibold text-maroon-700 hover:underline" onClick={() => setDismissed(true)}>Create a free account</Link> or <Link prefetch={false} href="/signin/?next=/app/" className="font-semibold text-maroon-700 hover:underline" onClick={() => setDismissed(true)}>sign in</Link> to save your work to your organisation's workspace in the cloud.</span>
+            : <span>Your work is saved to your organisation's workspace in your TEMT account, with a copy in this browser for speed.</span>}</p>
         </div>
       ) : (
         <div className="grid gap-4">

@@ -3,14 +3,21 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, ArrowLeftRight, ArrowRightLeft, BadgeCheck, Calculator, ChevronDown, Fuel, GitBranch, LoaderCircle, MapPinned, Package, PencilLine, Plane, Plus, Route, RotateCcw, Save, Ship, Snowflake, TrainFront, Truck, Waves, Zap } from "lucide-react";
-import { calculateShipment, suggestTradeLane, FUELS, HUB_TYPES, INDIA_DOMESTIC_AIR, INDIA_ELECTRIC_TRUCKS, INDIA_GRID_KG_PER_KWH, INTERNATIONAL_AIR, IWW_VESSELS, SOURCES, ROAD_CLASSES, ROAD_FACTORS, TEU_LOADS, TRADE_LANES, VESSELS, type FuelId, type HubInput, type LegInput, type RoadClassId, type RoadFuel, type ShipmentResult } from "@temt/calculator";
+import { AlertTriangle, ArrowLeftRight, ArrowRightLeft, BadgeCheck, Calculator, ChevronDown, Fuel, LoaderCircle, MapPinned, Package, PencilLine, Plane, Plus, Route, RotateCcw, Save, Ship, Snowflake, TrainFront, Truck, Waves, Zap } from "lucide-react";
+import { calculateShipment, CEA_GRID_KG_PER_KWH, DEFAULT_VESSEL_ID, EV_CHARGING_LOSS, EV_DISTANCE_UPLIFT, EV_ENERGY_PROXY_KWH_PER_TKM, FUELS, HUB_TYPES, INDIA_DOMESTIC_AIR, INDIA_ELECTRIC_TRUCKS, INDIA_GRID_KG_PER_KWH, INTERNATIONAL_AIR, IWW_VESSELS, SOURCES, ROAD_CLASSES, ROAD_FACTORS, type FuelId, type HubInput, type LegInput, type RoadClassId, type RoadFuel, type ShipmentResult } from "@temt/calculator";
 import { buildRecord, vehicleForTonnes } from "@/lib/builders";
 import { emissions, emissionsText, fmt, formatDate, todayIso } from "@/lib/format";
 import { MODE_PLACE_KINDS, estimateDistance, hasCoords, measureDistance, type DistanceEstimate, type Place, type PlaceKind } from "@/lib/places";
+import type { LatLon } from "@temt/calculator";
 import { DIRECTION_LABELS, type Direction, type LegMeta, type PaidBy, type ShipmentRecord } from "@/lib/records";
 import { actions, getState, useSettings, useStore } from "@/lib/store";
 import { PlaceInput } from "../place-input";
+import { CalcTabs } from "../calc-tabs";
+import { RouteMap, type MapLeg, type MapStop } from "../route-map";
+import { Strategies } from "../strategies";
+import { VesselPicker } from "../vessel-picker";
+import { saveOrAsk } from "../guest";
+import { saveHandoff } from "@/lib/handoff";
 import { StageBar } from "../charts";
 import { CalculationBasis, DISTANCE_LABELS, factorSource } from "../basis";
 import { Field, Modal, NumberInput, PageHeader, Segmented, Select, Toggle, cx, useToast } from "../../ui";
@@ -81,6 +88,11 @@ interface Form {
   gridFactor?: number;
   firstMileKm?: number;
   lastMileKm?: number;
+  /** Courier and part-truckload: the carrier's hubs, when known. Without them the first- and last-mile distances are entered. */
+  originHub?: Place;
+  destinationHub?: Place;
+  firstSource: DistanceSource;
+  lastSource: DistanceSource;
   firstVehicle: RoadClassId;
   midVehicle: RoadClassId;
   lastVehicle: RoadClassId;
@@ -108,8 +120,8 @@ interface Form {
 
 const initialForm = (businessUnit: string): Form => ({
   method: "distance", mode: "road", distanceSource: "route", distanceBasis: "shortest", weightUnit: "ton", vehicleClass: "gvw-30-50", vehicleAuto: true, roadFuel: "diesel", refrigerated: false,
-  fuelId: "diesel", fuelUnit: "l", firstMileKm: 25, lastMileKm: 25, firstVehicle: "gvw-3.5", midVehicle: "gvw-20-30", lastVehicle: "gvw-3.5", airService: "unknown", seaBasis: "lane", tradeLane: "intra-me-india",
-  containerType: "dry", tonnesPerTeu: 10, vesselId: VESSELS[8]!.id, iwwVesselId: "mv-85-110", useCustom: false, customLabel: "Carrier-reported emission factor",
+  fuelId: "diesel", fuelUnit: "l", firstMileKm: 25, lastMileKm: 25, firstSource: "route", lastSource: "route", firstVehicle: "gvw-3.5", midVehicle: "gvw-20-30", lastVehicle: "gvw-3.5", airService: "unknown", seaBasis: "vessel", tradeLane: "intra-me-india",
+  containerType: "dry", tonnesPerTeu: 10, vesselId: DEFAULT_VESSEL_ID, iwwVesselId: "mv-85-110", useCustom: false, customLabel: "Carrier-reported emission factor",
   ref: "", date: todayIso(), businessUnit, commodity: "General cargo", direction: "outbound", paidBy: "company", notes: "",
 });
 
@@ -150,16 +162,28 @@ function useRouteDistance(mode: CalcMode, origin?: Place, destination?: Place) {
   const [state, setState] = useState<{ estimate?: DistanceEstimate; loading: boolean }>({ loading: false });
   useEffect(() => {
     const quick = estimateDistance(network, origin, destination);
-    if (network !== "rail" || !quick) { setState({ estimate: quick, loading: false }); return; }
+    if ((network !== "rail" && network !== "sea") || !quick) { setState({ estimate: quick, loading: false }); return; }
     let cancelled = false;
     setState({ loading: true });
-    measureDistance("rail", origin, destination).then((estimate) => { if (!cancelled) setState({ estimate, loading: false }); }).catch(() => { if (!cancelled) setState({ estimate: quick, loading: false }); });
+    measureDistance(network, origin, destination).then((estimate) => { if (!cancelled) setState({ estimate, loading: false }); }).catch(() => { if (!cancelled) setState({ estimate: quick, loading: false }); });
     return () => { cancelled = true; };
   }, [network, origin, destination]);
   return state;
 }
 
-function buildInput(form: Form, tonnes: number | undefined, distanceKm: number | undefined, estimate: DistanceEstimate | undefined): { legs: LegInput[]; hubs: HubInput[]; legMeta: LegMeta[] } | { error: string } {
+/** Courier and part-truckload: pickup → origin hub → destination hub → delivery, each leg calculated from its places or entered. */
+interface CourierRoute { first?: number; mid?: number; last?: number; firstAuto?: number; midAuto?: number; lastAuto?: number; firstCalc: boolean; midCalc: boolean; lastCalc: boolean }
+function courierRoute(form: Form, routeKm: number | undefined): CourierRoute {
+  const road = (a?: Place, b?: Place) => { const estimate = estimateDistance("road", a, b); return estimate ? Math.max(1, Math.round(estimate.km)) : undefined; };
+  const firstAuto = form.originHub ? road(form.origin, form.originHub) : undefined;
+  const lastAuto = form.destinationHub ? road(form.destinationHub, form.destination) : undefined;
+  const midAuto = form.originHub || form.destinationHub ? road(form.originHub ?? form.origin, form.destinationHub ?? form.destination) : routeKm;
+  const firstCalc = form.firstSource === "route" && firstAuto !== undefined, lastCalc = form.lastSource === "route" && lastAuto !== undefined;
+  const midCalc = form.distanceSource === "route" && midAuto !== undefined;
+  return { first: firstCalc ? firstAuto : form.firstMileKm, mid: midCalc ? midAuto : form.manualKm, last: lastCalc ? lastAuto : form.lastMileKm, firstAuto, midAuto, lastAuto, firstCalc, midCalc, lastCalc };
+}
+
+function buildInput(form: Form, tonnes: number | undefined, distanceKm: number | undefined, estimate: DistanceEstimate | undefined, courier?: CourierRoute): { legs: LegInput[]; hubs: HubInput[]; legMeta: LegMeta[] } | { error: string } {
   if (!tonnes || tonnes <= 0) return { error: "Enter the cargo weight." };
   const routeMethod = form.distanceSource === "manual" || !estimate ? "user" : estimate.method;
   const meta: LegMeta = { from: form.origin, to: form.destination, distanceMethod: routeMethod };
@@ -176,16 +200,25 @@ function buildInput(form: Form, tonnes: number | undefined, distanceKm: number |
     return { legs: [leg], hubs: [], legMeta: [{ ...meta, distanceMethod: distanceKm ? routeMethod : "user" }] };
   }
 
+  if (mode === "courier" && courier) {
+    if (!courier.first) return { error: "Enter the first-mile distance, from pickup to the origin hub." };
+    if (!courier.mid) return { error: form.distanceSource === "manual" ? "Enter the line-haul distance between the hubs." : "Choose the places, or enter the line-haul distance between the hubs." };
+    if (!courier.last) return { error: "Enter the last-mile distance, from the destination hub to delivery." };
+    const legs: LegInput[] = [
+      { mode: "road", tonnes, distanceKm: courier.first, vehicleClass: form.firstVehicle, fuel: "diesel", refrigerated: form.refrigerated, courierLeg: "first" },
+      { mode: "road", tonnes, distanceKm: courier.mid, vehicleClass: form.midVehicle, fuel: "diesel", refrigerated: form.refrigerated, courierLeg: "mid" },
+      { mode: "road", tonnes, distanceKm: courier.last, vehicleClass: form.lastVehicle, fuel: "diesel", refrigerated: form.refrigerated, courierLeg: "last" },
+    ];
+    const hubs: HubInput[] = [{ type: "transshipment", tonnes, label: form.originHub?.label ?? "Origin hub" }, { type: "transshipment", tonnes, label: form.destinationHub?.label ?? "Destination hub" }];
+    const midMethod = !courier.midCalc ? "user" : form.originHub || form.destinationHub ? "road-estimate" : routeMethod;
+    return { legs, hubs, legMeta: [
+      { from: form.origin, to: form.originHub, distanceMethod: courier.firstCalc ? "road-estimate" : "user" },
+      { from: form.originHub, to: form.destinationHub, distanceMethod: midMethod },
+      { from: form.destinationHub, to: form.destination, distanceMethod: courier.lastCalc ? "road-estimate" : "user" },
+    ] };
+  }
   if (!distanceKm) return { error: form.distanceSource === "manual" ? "Enter the distance." : "Choose the origin and destination, or enter the distance yourself." };
   const custom = form.useCustom && form.customTtw !== undefined ? { customFactor: { label: form.customLabel || "Carrier-reported emission factor", wtt: form.customWtt ?? 0, ttw: form.customTtw } } : {};
-  if (mode === "courier") {
-    const legs: LegInput[] = [
-      { mode: "road", tonnes, distanceKm: form.firstMileKm || 1, vehicleClass: form.firstVehicle, fuel: "diesel", refrigerated: form.refrigerated, courierLeg: "first" },
-      { mode: "road", tonnes, distanceKm, vehicleClass: form.midVehicle, fuel: "diesel", refrigerated: form.refrigerated, courierLeg: "mid" },
-      { mode: "road", tonnes, distanceKm: form.lastMileKm || 1, vehicleClass: form.lastVehicle, fuel: "diesel", refrigerated: form.refrigerated, courierLeg: "last" },
-    ];
-    return { legs, hubs: [{ type: "transshipment", tonnes, label: "Origin hub" }, { type: "transshipment", tonnes, label: "Destination hub" }], legMeta: [{ from: form.origin, distanceMethod: "user" }, { distanceMethod: routeMethod }, { to: form.destination, distanceMethod: "user" }] };
-  }
   let leg: LegInput;
   if (mode === "road") {
     leg = form.roadFuel === "electric"
@@ -193,7 +226,7 @@ function buildInput(form: Form, tonnes: number | undefined, distanceKm: number |
       : { mode: "road", tonnes, distanceKm, vehicleClass: form.vehicleClass, fuel: form.roadFuel, refrigerated: form.refrigerated, ...custom };
   } else if (mode === "rail") leg = { mode: "rail", tonnes, distanceKm, ...custom };
   else if (mode === "air") leg = { mode: "air", tonnes, distanceKm, airService: form.airService, airScope: form.origin?.country && form.destination?.country && (form.origin.country !== "IN" || form.destination.country !== "IN") ? "international" : "domestic", ...custom };
-  else if (mode === "sea") leg = { mode: "sea", tonnes, distanceKm, distanceBasis: form.distanceSource === "manual" ? form.distanceBasis : "shortest", seaBasis: form.seaBasis, tradeLane: form.tradeLane, containerType: form.containerType, tonnesPerTeu: form.tonnesPerTeu, vesselId: form.vesselId, ...custom };
+  else if (mode === "sea") leg = { mode: "sea", tonnes, distanceKm, distanceBasis: form.distanceSource === "manual" ? form.distanceBasis : "shortest", seaBasis: "vessel", vesselId: form.vesselId, ...custom };
   else leg = { mode: "iww", tonnes, distanceKm, iwwVesselId: form.iwwVesselId, ...custom };
   return { legs: [leg], hubs: [], legMeta: [meta] };
 }
@@ -208,12 +241,141 @@ function formFromRecord(record: ShipmentRecord, current: Form): Form {
     destination: record.destination.kind === "custom" && record.destination.label === NOT_SPECIFIED.label ? undefined : record.destination,
     distanceSource: "manual", manualKm: leg.distanceKm || undefined, weight: leg.tonnes, weightUnit: "ton", vehicleClass: leg.vehicleClass ?? current.vehicleClass, vehicleAuto: false,
     roadFuel: leg.fuel ?? "diesel", refrigerated: !!leg.refrigerated, fuelId, fuelQuantity: leg.method === "energy" ? leg.energyKwh : leg.fuelQuantity, fuelUnit: leg.method === "energy" ? "kWh" : leg.fuelUnit === "l" ? "l" : "kg",
-    sharePercent: leg.allocationShare ? leg.allocationShare * 100 : undefined, gridFactor: leg.gridKgPerKwh, airService: leg.airService ?? "unknown", seaBasis: leg.seaBasis ?? "lane", tradeLane: leg.tradeLane ?? current.tradeLane, tradeLaneEdited: true,
-    containerType: leg.containerType ?? "dry", tonnesPerTeu: leg.tonnesPerTeu ?? 10, vesselId: leg.vesselId ?? current.vesselId, iwwVesselId: leg.iwwVesselId ?? current.iwwVesselId,
+    sharePercent: leg.allocationShare ? leg.allocationShare * 100 : undefined, gridFactor: leg.gridKgPerKwh, airService: leg.airService ?? "unknown", seaBasis: "vessel", tradeLane: leg.tradeLane ?? current.tradeLane, tradeLaneEdited: true,
+    // Shipments saved by trade lane open as a container ship: TEMT now measures sea legs by vessel type and size.
+    containerType: leg.containerType ?? "dry", tonnesPerTeu: leg.tonnesPerTeu ?? 10, vesselId: leg.vesselId ?? (leg.seaBasis === "lane" ? "container-ship-1-000-1-999-teu" : current.vesselId), iwwVesselId: leg.iwwVesselId ?? current.iwwVesselId,
     useCustom: !!leg.customFactor, customWtt: leg.customFactor?.wtt, customTtw: leg.customFactor?.ttw,
     firstMileKm: record.kind === "courier" ? record.input.legs[0]!.distanceKm : current.firstMileKm, lastMileKm: record.kind === "courier" ? record.input.legs[2]!.distanceKm : current.lastMileKm,
+    originHub: record.kind === "courier" ? record.legMeta[0]?.to : undefined, destinationHub: record.kind === "courier" ? record.legMeta[2]?.from : undefined, firstSource: "manual", lastSource: "manual",
+    firstVehicle: record.kind === "courier" ? record.input.legs[0]!.vehicleClass ?? current.firstVehicle : current.firstVehicle, midVehicle: record.kind === "courier" ? record.input.legs[1]!.vehicleClass ?? current.midVehicle : current.midVehicle, lastVehicle: record.kind === "courier" ? record.input.legs[2]!.vehicleClass ?? current.lastVehicle : current.lastVehicle,
     ref: record.ref, date: record.date, businessUnit: record.businessUnit, commodity: record.commodity, direction: record.direction, paidBy: record.paidBy, notes: record.notes ?? "",
   };
+}
+
+/** The emission factor as the result card shows it: per tonne-km for distance-based, per unit of fuel or energy otherwise. */
+function factorRows(leg: ShipmentResult["legs"][number], result: ShipmentResult, form: Form, fuelBased: boolean): [string, string][] {
+  if (leg.method === "distance") return [["Emission factor", `${fmt(result.intensityG, 1)} g CO₂e/t-km`]];
+  if (leg.method === "energy") {
+    const grid = leg.factor.wtt, kwh = grid > 0 ? leg.wttKg / grid : 0;
+    return fuelBased
+      ? [["Emission factor", `${fmt(grid, 3)} kg CO₂e/kWh · tank-to-wheel 0`], ["Electricity for this cargo", `${fmt(kwh, 1)} kWh`]]
+      : [["Emission factor", `${fmt(result.intensityG, 1)} g CO₂e/t-km · tank-to-wheel 0`], ["Electricity", `${fmt(kwh, 1)} kWh × ${fmt(grid, 3)} kg/kWh`]];
+  }
+  const fuel = FUELS[form.fuelId];
+  const perLitre = form.fuelUnit === "l" && fuel.density;
+  return [
+    ["Emission factor", perLitre ? `${fmt((leg.factor.wtt + leg.factor.ttw) * fuel.density!, 2)} kg CO₂e/litre` : `${fmt(leg.factor.wtt + leg.factor.ttw, 2)} ${leg.factor.unit}`],
+    ["Share for this cargo", `${fmt(form.sharePercent ?? 100, 1)}% of the fuel`],
+  ];
+}
+
+/** GLEC v3.3 Table 13a, step by step: energy at the vehicle, the allowances, the grid factor, and zero tank-to-wheel. */
+function EvBreakdown({ vehicleClass, grid }: { vehicleClass: RoadClassId; grid?: number }) {
+  const truck = INDIA_ELECTRIC_TRUCKS[vehicleClass]!;
+  const drawn = EV_ENERGY_PROXY_KWH_PER_TKM[vehicleClass]!;
+  const factor = grid ?? INDIA_GRID_KG_PER_KWH;
+  const rows: [string, string][] = [
+    ["Energy at the vehicle", `${truck.kwhPerTkm} kWh per tonne-km`],
+    ["+ charging loss and out-of-route distance", `× ${1 + EV_CHARGING_LOSS} × ${1 + EV_DISTANCE_UPLIFT} = ${fmt(drawn, 4)} kWh drawn from the grid`],
+    ["× electricity factor (well-to-tank)", `${fmt(factor, 3)} kg CO₂e per kWh${grid === undefined ? ` (CEA ${CEA_GRID_KG_PER_KWH} at generation, with grid losses and fuel production)` : ", your supplier's"}`],
+    ["= Well-to-tank", `${fmt(drawn * factor * 1000, 1)} g CO₂e per tonne-km`],
+    ["Tank-to-wheel", "0 g: an electric truck burns no fuel on board"],
+  ];
+  return (
+    <div className="rounded-xl border border-stone-200 bg-stone-50 p-3.5 text-[13px]">
+      <p className="font-semibold text-ink">Electric truck: GLEC v3.3 Table 13a, {truck.row}{truck.nearest ? " (the nearest published row for this class)" : ""}</p>
+      <dl className="mt-2 grid gap-1">
+        {rows.map(([label, value]) => <div key={label} className="grid gap-x-3 sm:grid-cols-[minmax(0,0.9fr)_minmax(0,1.4fr)]"><dt className="text-grey-600">{label}</dt><dd className="num font-semibold text-grey-800">{value}</dd></div>)}
+      </dl>
+      <p className="mt-2 text-[12px] leading-relaxed text-grey-500">Only electricity factors are used for electric trucks; no diesel value enters the calculation. For primary data, use the fuel-based method with kWh from charging records.</p>
+    </div>
+  );
+}
+
+const FUEL_SOURCE_NOTE: Partial<Record<CalcMode, string>> = {
+  rail: "For rail, Indian Railways' diesel and electric locomotives use the same fuel and grid factors as other Indian transport.",
+  air: "Jet fuel uses GLEC's single worldwide air fuel factor, aligned with IATA's recommended practice.",
+};
+
+/** The fuel's emission factor in full: tank-to-wheel, well-to-tank and the total, per kg and per litre, with its source. */
+function FuelFactorCard({ fuelId, mode, unit, grid, share }: { fuelId: FuelId; mode: CalcMode; unit: FuelUnit; grid?: number; share?: number }) {
+  const fuel = FUELS[fuelId];
+  const electricity = fuelId === "electricity";
+  const wtw = electricity ? grid ?? fuel.wtw : fuel.wtw;
+  const per = (value: number) => (fuel.density && unit === "l" ? value * fuel.density : value);
+  const unitLabel = electricity ? "kWh" : fuel.density && unit === "l" ? "litre" : "kg";
+  const cells: [string, string][] = [["Tank-to-wheel", fmt(per(electricity ? 0 : fuel.ttw), 3)], ["Well-to-tank", fmt(per(electricity ? wtw : fuel.wtw - fuel.ttw), 3)], ["Well-to-wheel", fmt(per(wtw), 3)]];
+  const source = electricity
+    ? grid !== undefined ? "Your supplier's factor." : `Central Electricity Authority, CO₂ Baseline Database V22.0: ${CEA_GRID_KG_PER_KWH} kg CO₂ per kWh at generation for FY 2025–26, with transmission and distribution losses and upstream fuel production as in GLEC Framework v3.3 (pp. 81 and 108).`
+    : `${SOURCES[fuel.source].title}, ${fuel.ref}${fuel.density ? `; ${fuel.density} kg per litre` : ""}.`;
+  return (
+    <div className="rounded-xl border border-stone-200 bg-stone-50 p-3.5 text-[13px] leading-relaxed text-grey-700">
+      <p className="font-semibold text-ink">Emission factor: {fuel.label}, kg CO₂e per {unitLabel}</p>
+      <div className="mt-2 grid grid-cols-3 gap-2">
+        {cells.map(([label, value]) => <div key={label} className="rounded-lg bg-white px-2.5 py-2 ring-1 ring-stone-200"><p className="text-[11.5px] text-grey-500">{label}</p><p className="num font-bold text-ink">{value}</p></div>)}
+      </div>
+      <p className="mt-2"><span className="font-semibold text-grey-800">Source:</span> {source} {FUEL_SOURCE_NOTE[mode] ?? ""}</p>
+      <p className="mt-1"><span className="font-semibold text-grey-800">Share for this cargo:</span> {fmt(share ?? 100, 1)}% of the {electricity ? "electricity" : "fuel"}{share ? "" : " (the vehicle carried only this cargo)"}.</p>
+    </div>
+  );
+}
+
+/** One leg of the courier route: its vehicle and its distance, calculated from the two places or entered. */
+function CourierLeg({ title, vehicle, onVehicle, auto, source, onSource, manual, onManual, missing }: { title: string; vehicle: RoadClassId; onVehicle: (id: RoadClassId) => void; auto?: number; source: DistanceSource; onSource: (source: DistanceSource) => void; manual?: number; onManual: (km?: number) => void; missing: string }) {
+  const calculated = source === "route" && auto !== undefined;
+  return (
+    <li className="ml-[15px] grid gap-3 border-l-2 border-dashed border-stone-300 py-3 pl-6">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-[13px] font-bold text-grey-800">{title}</p>
+        {auto !== undefined && <Segmented size="sm" ariaLabel={`${title} distance source`} value={source} onChange={onSource} options={[{ value: "route", label: "Calculate", icon: <MapPinned size={12} aria-hidden="true" /> }, { value: "manual", label: "Enter", icon: <PencilLine size={12} aria-hidden="true" /> }]} />}
+      </div>
+      <div className="grid items-start gap-3 sm:grid-cols-2">
+        <Field label="Vehicle"><Select ariaLabel={`${title} vehicle`} value={vehicle} onChange={onVehicle} options={ROAD_CLASSES.map((item) => ({ value: item.id, label: `${item.label} (${item.gvw})` }))} /></Field>
+        {calculated
+          ? <Field label="Distance"><p className="flex min-h-[42px] items-center gap-2 text-[14px]"><span className="num font-bold">{fmt(auto, 0)} km</span><span className="text-[12.5px] text-grey-500">road distance, estimated</span></p></Field>
+          : <Field label="Distance" hint={auto === undefined ? missing : undefined}><NumberInput ariaLabel={`${title} distance in km`} value={manual} suffix="km" onChange={onManual} placeholder="e.g. 25" /></Field>}
+      </div>
+    </li>
+  );
+}
+
+function CourierStop({ label, hint, value, onChange, placeholder, id }: { label: string; hint?: string; value?: Place; onChange: (place?: Place) => void; placeholder: string; id: string }) {
+  return (
+    <li className="grid grid-cols-[32px_minmax(0,1fr)] items-start gap-2">
+      <span className="mt-[30px] grid h-8 w-8 place-items-center rounded-full bg-maroon-50 text-maroon-700 ring-1 ring-maroon-200"><MapPinned size={15} aria-hidden="true" /></span>
+      <Field label={label} htmlFor={id} hint={hint}><PlaceInput id={id} value={value} onChange={onChange} kinds={MODE_PLACE_KINDS.courier} placeholder={placeholder} /></Field>
+    </li>
+  );
+}
+
+function CourierLadder({ form, set, courier, routeLoading }: { form: Form; set: (patch: Partial<Form>) => void; courier: CourierRoute; routeLoading: boolean }) {
+  return (
+    <ol className="grid">
+      <CourierStop id="origin" label="Pickup (origin)" value={form.origin} onChange={(origin) => set({ origin })} placeholder="Locality, city or 6-digit PIN code" />
+      <CourierLeg title="First mile: pickup to origin hub" vehicle={form.firstVehicle} onVehicle={(firstVehicle) => set({ firstVehicle })} auto={courier.firstAuto} source={form.firstSource} onSource={(firstSource) => set({ firstSource })}
+        manual={form.firstMileKm} onManual={(firstMileKm) => set({ firstMileKm })} missing="Choose the origin hub to calculate it, or enter it from the carrier's records." />
+      <CourierStop id="origin-hub" label="Origin hub" hint="Optional. The carrier's hub, depot or branch; if it is not on the map, enter the distances instead." value={form.originHub} onChange={(originHub) => set({ originHub })} placeholder="Hub locality, city or PIN code" />
+      <CourierLeg title="Line haul: hub to hub" vehicle={form.midVehicle} onVehicle={(midVehicle) => set({ midVehicle })} auto={routeLoading ? undefined : courier.midAuto} source={form.distanceSource} onSource={(distanceSource) => set({ distanceSource, manualKm: form.manualKm ?? courier.midAuto })}
+        manual={form.manualKm} onManual={(manualKm) => set({ manualKm })} missing="Choose the places to calculate it, or enter it." />
+      <CourierStop id="destination-hub" label="Destination hub" hint="Optional, as for the origin hub." value={form.destinationHub} onChange={(destinationHub) => set({ destinationHub })} placeholder="Hub locality, city or PIN code" />
+      <CourierLeg title="Last mile: destination hub to delivery" vehicle={form.lastVehicle} onVehicle={(lastVehicle) => set({ lastVehicle })} auto={courier.lastAuto} source={form.lastSource} onSource={(lastSource) => set({ lastSource })}
+        manual={form.lastMileKm} onManual={(lastMileKm) => set({ lastMileKm })} missing="Choose the destination hub to calculate it, or enter it." />
+      <CourierStop id="destination" label="Delivery (destination)" value={form.destination} onChange={(destination) => set({ destination })} placeholder="Locality, city or 6-digit PIN code" />
+    </ol>
+  );
+}
+
+/** What the map shows: the stops with coordinates and each leg, along the measured route where TEMT has one. */
+function routeMapData(form: Form, estimate?: DistanceEstimate): { stops: MapStop[]; legs: MapLeg[] } | undefined {
+  const point = (place: Place | undefined, role: MapStop["role"]): MapStop | undefined => (place && hasCoords(place) ? { lat: place.lat, lon: place.lon, label: place.label, role } : undefined);
+  if (form.mode === "courier") {
+    const stops = [point(form.origin, "origin"), point(form.originHub, "stop"), point(form.destinationHub, "stop"), point(form.destination, "destination")].filter((stop): stop is MapStop => !!stop);
+    if (stops.length < 2) return undefined;
+    return { stops, legs: stops.slice(1).map((stop, i) => ({ mode: "road" as const, from: stops[i]! as LatLon, to: stop as LatLon })) };
+  }
+  const a = point(form.origin, "origin"), b = point(form.destination, "destination");
+  if (!a || !b) return undefined;
+  return { stops: [a, b], legs: [{ mode: form.mode, from: a, to: b, path: form.distanceSource === "route" ? estimate?.path : undefined }] };
 }
 
 export function CalculateView() {
@@ -237,7 +399,6 @@ export function CalculateView() {
   useEffect(checkMore);
   useEffect(() => { window.addEventListener("resize", checkMore); return () => window.removeEventListener("resize", checkMore); }, []);
   const { moreBelow, basisBelow } = scrollHint;
-  const [showRoute, setShowRoute] = useState(false);
   const [duplicate, setDuplicate] = useState<{ existing: ShipmentRecord; record: ShipmentRecord; again: boolean } | null>(null);
   const set = (patch: Partial<Form>) => setForm((current) => ({ ...current, ...patch }));
   const tonnes = form.weight === undefined ? undefined : form.weightUnit === "kg" ? form.weight / 1000 : form.weight;
@@ -256,27 +417,22 @@ export function CalculateView() {
       if (record && (record.kind === "single" || record.kind === "courier")) {
         setEditing(record);
         setShowMore(true);
-        setShowRoute(true);
         setForm((current) => formFromRecord(record, current));
       } else if (record) router.replace(`/app/chain/?edit=${record.id}`);
     }
   }, [router]);
 
   const route = useRouteDistance(form.mode, form.origin, form.destination);
+  // Compare modes and the transport chain open with these places, exactly as chosen here.
+  useEffect(() => { if (form.origin && form.destination) saveHandoff({ from: form.origin, to: form.destination, tonnes, mode: form.mode }); }, [form.origin, form.destination, tonnes, form.mode]);
   const calculatedKm = route.estimate ? Math.max(1, Math.round(route.estimate.km)) : undefined;
   const distanceKm = form.distanceSource === "manual" ? form.manualKm : calculatedKm;
 
   // Suggest a truck class that fits the cargo until the user picks one.
   // Before paint, so the result never flashes an intermediate truck class while the weight is typed.
   useLayoutEffect(() => { if (form.vehicleAuto && tonnes) set({ vehicleClass: vehicleForTonnes(tonnes) }); }, [tonnes, form.vehicleAuto]);
-  // Container voyages use the trade lane that matches the route until the user picks one.
-  useEffect(() => {
-    if (form.mode !== "sea" || form.tradeLaneEdited || !form.origin?.country || !form.destination?.country) return;
-    const lane = suggestTradeLane(form.origin.country, form.destination.country);
-    if (lane !== form.tradeLane) set({ tradeLane: lane });
-  }, [form.mode, form.origin, form.destination, form.tradeLaneEdited]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const built = useMemo(() => buildInput(form, tonnes, form.method === "fuel" ? (form.distanceSource === "manual" ? form.manualKm : calculatedKm) : distanceKm, route.estimate), [form, tonnes, distanceKm, calculatedKm, route.estimate]);
+  const courier = useMemo(() => (form.mode === "courier" ? courierRoute(form, calculatedKm) : undefined), [form, calculatedKm]);
+  const built = useMemo(() => buildInput(form, tonnes, form.method === "fuel" ? (form.distanceSource === "manual" ? form.manualKm : calculatedKm) : distanceKm, route.estimate, courier), [form, tonnes, distanceKm, calculatedKm, route.estimate, courier]);
   const calc = useMemo<{ result?: ShipmentResult; error?: string }>(() => {
     if ("error" in built) return { error: built.error };
     try { return { result: calculateShipment({ legs: built.legs, hubs: built.hubs }, settings.factorSet) }; } catch (error) { return { error: error instanceof Error ? error.message : "Calculation failed." }; }
@@ -292,8 +448,6 @@ export function CalculateView() {
   const reference = REFERENCE[form.mode];
   const place = PLACE[form.mode];
   const fuelBased = form.method === "fuel";
-  // The optional route stays open while it holds places, for example after switching from the distance-based method.
-  const routeOpen = showRoute || !!(form.origin || form.destination);
 
   const chooseMethod = (method: Method) => set({ method, mode: method === "fuel" && form.mode === "courier" ? "road" : form.mode });
   // Keep the fuel and its unit valid for the mode (for example after switching method or arriving from a link).
@@ -311,7 +465,7 @@ export function CalculateView() {
   const chooseFuel = (fuelId: FuelId) => { const option = fuelOptions.find((item) => item.id === fuelId)!; set({ fuelId, fuelUnit: option.units.includes(form.fuelUnit) ? form.fuelUnit : option.units[0]! }); };
   const useManual = () => set({ distanceSource: "manual", manualKm: form.manualKm ?? calculatedKm });
 
-  const commit = (record: ShipmentRecord, again: boolean, replace?: ShipmentRecord) => {
+  const commit = (record: ShipmentRecord, again: boolean, replace?: ShipmentRecord) => saveOrAsk(() => {
     if (replace) {
       actions.updateShipment(replace.id, { ...record, id: replace.id, createdAt: replace.createdAt, source: replace.source });
       toast({ tone: "ok", message: `Updated ${record.ref}: ${emissionsText(result!.wtwKg)}.`, action: { label: "View", onClick: () => router.push("/app/shipments/") } });
@@ -321,7 +475,7 @@ export function CalculateView() {
     }
     if (editing) { router.push("/app/shipments/"); return; }
     if (again) set({ origin: undefined, destination: undefined, manualKm: undefined, weight: undefined, ref: "", fuelQuantity: undefined });
-  };
+  }, `shipment ${record.ref}`);
 
   const save = (again: boolean) => {
     if (!result || "error" in built) return;
@@ -345,11 +499,14 @@ export function CalculateView() {
     commit(record, again);
   };
 
+  const compareHref = form.origin && form.destination && hasCoords(form.origin) && hasCoords(form.destination) ? `/app/compare/?from=${encodeURIComponent(form.origin.label)}&to=${encodeURIComponent(form.destination.label)}${tonnes ? `&t=${tonnes}` : ""}` : undefined;
+  const mapData = useMemo(() => routeMapData(form, route.estimate), [form, route.estimate]);
+
   let n = 0;
   return (
     <div>
-      <PageHeader eyebrow={editing ? `Editing ${editing.ref}` : "Calculate"} title={editing ? "Edit shipment" : "Calculate a shipment"} description="Choose how you want to calculate, then enter only what that method needs. The result updates as you type, with every step shown."
-        actions={<><Link prefetch={false} href="/app/compare/" className="btn btn-secondary"><ArrowLeftRight size={16} aria-hidden="true" /> Compare modes</Link><Link prefetch={false} href="/app/chain/" className="btn btn-secondary"><GitBranch size={16} aria-hidden="true" /> Multimodal chain</Link></>} />
+      {!editing && <CalcTabs onNavigate={() => form.origin && form.destination && saveHandoff({ from: form.origin, to: form.destination, tonnes })} />}
+      <PageHeader eyebrow={editing ? `Editing ${editing.ref}` : "Calculate"} title={editing ? "Edit shipment" : "Calculate a shipment"} description="Choose how you want to calculate, then enter only what that method needs. The result updates as you type, with every step shown." />
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[minmax(0,1fr)_400px]">
         <div className="grid content-start gap-5">
           <Step n={++n} title="How do you want to calculate?" subtitle="ISO 14083 prefers measured fuel or energy where you have it." dataTour="method-picker">
@@ -393,20 +550,23 @@ export function CalculateView() {
                 <Field label="Share of this fuel for the cargo" htmlFor="share" hint="For a shared vehicle, e.g. 40%. Leave blank if the vehicle carried only this cargo.">
                   <NumberInput id="share" value={form.sharePercent} suffix="%" onChange={(sharePercent) => set({ sharePercent })} placeholder="100" />
                 </Field>
-                {form.fuelId === "electricity" ? (
+                {form.fuelId === "electricity" && (
                   <Field label="Electricity emission factor" htmlFor="grid" hint={`Blank uses Indian grid electricity at the point of use, ${INDIA_GRID_KG_PER_KWH} kg CO₂e per kWh (CEA V22.0, FY 2025–26, as in GLEC v3.3). Enter your supplier's factor for renewable power.`}>
                     <NumberInput id="grid" value={form.gridFactor} suffix="kg/kWh" onChange={(gridFactor) => set({ gridFactor })} placeholder={String(INDIA_GRID_KG_PER_KWH)} />
                   </Field>
-                ) : (
-                  <div className="rounded-xl bg-stone-50 p-3.5 text-[13px] leading-relaxed text-grey-700">
-                    <p className="font-semibold text-ink">{FUELS[form.fuelId].label}</p>
-                    <p className="mt-0.5">{fmt(FUELS[form.fuelId].wtw, 2)} kg CO₂e per kg, well-to-wheel{FUELS[form.fuelId].density ? ` (${fmt(FUELS[form.fuelId].wtw * FUELS[form.fuelId].density!, 2)} per litre)` : ""}. Source: {FUELS[form.fuelId].source === "glec-3.3" ? "GLEC Framework v3.3" : SOURCES[FUELS[form.fuelId].source].title}, {FUELS[form.fuelId].ref}.</p>
-                  </div>
                 )}
+                <div className="md:col-span-2"><FuelFactorCard fuelId={form.fuelId} mode={form.mode} unit={form.fuelUnit} grid={form.gridFactor} share={form.sharePercent} /></div>
               </div>
             </Step>
+          ) : null}
+
+          {form.mode === "courier" ? (
+            <Step n={++n} title="Route through the carrier's hubs" subtitle="Pickup → origin hub → destination hub → delivery. Each leg has its own vehicle; its distance is calculated from the places, or entered when a hub is not on the map." dataTour="route">
+              <CourierLadder form={form} set={set} courier={courier!} routeLoading={route.loading} />
+              {mapData && <div className="mt-5"><RouteMap stops={mapData.stops} legs={mapData.legs} height={280} /></div>}
+            </Step>
           ) : (
-            <Step n={++n} title="Route and distance" subtitle="Calculate the distance from the route, or enter the distance from your own records." dataTour="route">
+            <Step n={++n} title="Route and distance" subtitle={fuelBased ? "Where the fuel was used: for reporting by lane, the map and emissions per tonne-km. The emissions come from the fuel." : "Calculate the distance from the route, or enter the distance from your own records."} dataTour="route">
               <div className="grid items-start gap-3 md:grid-cols-[1fr_auto_1fr]">
                 <Field label={form.mode === "rail" ? "From station" : form.mode === "air" ? "From airport" : form.mode === "sea" ? "From port" : form.mode === "iww" ? "From terminal" : "From"} htmlFor="origin"><PlaceInput id="origin" value={form.origin} onChange={(origin) => set({ origin })} kinds={place.kinds} placeholder={place.placeholder} /></Field>
                 <button type="button" className="btn btn-ghost btn-icon justify-self-center md:mt-[26px]" onClick={() => set({ origin: form.destination, destination: form.origin })} aria-label="Swap origin and destination"><ArrowRightLeft size={17} /></button>
@@ -415,14 +575,14 @@ export function CalculateView() {
 
               <div className="mt-5 grid gap-3">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <p className="label">{form.mode === "courier" ? "Line-haul distance (hub to hub)" : "Distance"}</p>
+                  <p className="label">Distance</p>
                   <Segmented ariaLabel="Distance source" value={form.distanceSource} onChange={(source) => (source === "manual" ? useManual() : set({ distanceSource: "route" }))}
                     options={[{ value: "route", label: "Calculate from route", icon: <MapPinned size={13} aria-hidden="true" /> }, { value: "manual", label: "Enter manually", icon: <PencilLine size={13} aria-hidden="true" /> }]} />
                 </div>
                 {form.distanceSource === "route" ? (
                   <div className="flex items-start gap-3 rounded-xl border border-stone-200 bg-stone-50 p-4" aria-live="polite">
                     <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-white text-maroon-700 ring-1 ring-stone-200">{route.loading ? <LoaderCircle size={17} className="animate-spin" aria-hidden="true" /> : <Calculator size={17} aria-hidden="true" />}</span>
-                    {route.loading ? <p className="text-[14px] text-grey-600">Finding the rail route…</p>
+                    {route.loading ? <p className="text-[14px] text-grey-600">{form.mode === "sea" ? "Finding the sea route…" : "Finding the rail route…"}</p>
                       : route.estimate ? (
                         <div className="min-w-0">
                           <p className="num text-[22px] font-bold leading-tight">{fmt(calculatedKm!, 0)} km</p>
@@ -447,12 +607,7 @@ export function CalculateView() {
                   </div>
                 )}
               </div>
-              {form.mode === "courier" && (
-                <div className="mt-4 grid items-start gap-3 md:grid-cols-2">
-                  <Field label="First mile (pickup to hub)" htmlFor="first-mile"><NumberInput id="first-mile" value={form.firstMileKm} suffix="km" onChange={(firstMileKm) => set({ firstMileKm })} /></Field>
-                  <Field label="Last mile (hub to delivery)" htmlFor="last-mile"><NumberInput id="last-mile" value={form.lastMileKm} suffix="km" onChange={(lastMileKm) => set({ lastMileKm })} /></Field>
-                </div>
-              )}
+              {mapData && <div className="mt-5"><RouteMap stops={mapData.stops} legs={mapData.legs} height={280} /></div>}
             </Step>
           )}
 
@@ -464,34 +619,16 @@ export function CalculateView() {
                   <Segmented ariaLabel="Weight unit" value={form.weightUnit} onChange={(weightUnit) => set({ weightUnit, weight: form.weight === undefined || weightUnit === form.weightUnit ? form.weight : weightUnit === "kg" ? form.weight * 1000 : form.weight / 1000 })} options={[{ value: "ton", label: "TON" }, { value: "kg", label: "KG" }]} />
                 </div>
               </Field>
-              {(form.mode === "road" || form.mode === "courier" || form.mode === "sea") && !fuelBased && form.roadFuel !== "electric" && (
+              {(form.mode === "road" || form.mode === "courier") && !fuelBased && !(form.mode === "road" && form.roadFuel === "electric") && (
                 <Field label="Temperature control">
-                  <div className="flex min-h-[42px] items-center"><Toggle checked={form.refrigerated} onChange={(refrigerated) => set({ refrigerated, containerType: refrigerated ? "reefer" : "dry" })} label={<span className="inline-flex items-center gap-1.5"><Snowflake size={14} aria-hidden="true" /> Refrigerated</span>} description={form.mode === "sea" ? "Uses reefer container values" : "Adds TEMT's refrigeration uplift"} /></div>
+                  <div className="flex min-h-[42px] items-center"><Toggle checked={form.refrigerated} onChange={(refrigerated) => set({ refrigerated, containerType: refrigerated ? "reefer" : "dry" })} label={<span className="inline-flex items-center gap-1.5"><Snowflake size={14} aria-hidden="true" /> Refrigerated</span>} description="Adds TEMT's refrigeration uplift" /></div>
                 </Field>
               )}
             </div>
           </Step>
 
-          {fuelBased && (
-            <section className="card animate-rise">
-              <button type="button" className="flex w-full items-center justify-between gap-3 px-6 py-4 text-left" onClick={() => setShowRoute(!routeOpen)} aria-expanded={routeOpen}>
-                <span className="flex items-center gap-3 text-[15px] font-bold"><span className="grid h-6 w-6 place-items-center rounded-full bg-maroon-600 text-xs text-white">{++n}</span>Route <span className="text-xs font-normal text-grey-500">Optional: for reporting by lane and emissions per tonne-km</span></span>
-                <ChevronDown size={18} className={cx("text-grey-500 transition", routeOpen && "rotate-180")} aria-hidden="true" />
-              </button>
-              {routeOpen && (
-                <div className="grid gap-3 border-t border-stone-200 px-6 py-5">
-                  <div className="grid items-start gap-3 md:grid-cols-2">
-                    <Field label="From" htmlFor="origin"><PlaceInput id="origin" value={form.origin} onChange={(origin) => set({ origin })} kinds={place.kinds} placeholder={place.placeholder} /></Field>
-                    <Field label="To" htmlFor="destination"><PlaceInput id="destination" value={form.destination} onChange={(destination) => set({ destination })} kinds={place.kinds} placeholder={place.placeholder} /></Field>
-                  </div>
-                  {calculatedKm && <p className="text-[13px] text-grey-600">{fmt(calculatedKm, 0)} km, {DISTANCE_LABELS[route.estimate!.method].toLowerCase()}. Used only for emissions per tonne-km; the emissions come from the fuel.</p>}
-                </div>
-              )}
-            </section>
-          )}
-
           {!fuelBased && (
-            <Step n={++n} title={form.mode === "road" ? "Vehicle" : form.mode === "courier" ? "Carrier vehicles" : form.mode === "sea" ? "Vessel or container" : form.mode === "air" ? "Aircraft" : form.mode === "iww" ? "Inland vessel" : "Rail service"}>
+            <Step n={++n} title={form.mode === "road" ? "Vehicle" : form.mode === "courier" ? "Hubs" : form.mode === "sea" ? "Vessel" : form.mode === "air" ? "Aircraft" : form.mode === "iww" ? "Inland vessel" : "Rail service"}>
               {form.mode === "road" && (
                 <div className="grid gap-5">
                   <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-3 2xl:grid-cols-4" role="radiogroup" aria-label="Truck class">
@@ -516,37 +653,18 @@ export function CalculateView() {
                       </Field>
                     )}
                   </div>
-                  {form.roadFuel === "electric" && (
-                    <p className="text-[13px] leading-relaxed text-grey-600">{INDIA_ELECTRIC_TRUCKS[form.vehicleClass]
-                      ? `Energy use is GLEC v3.3's Indian default for this class (${INDIA_ELECTRIC_TRUCKS[form.vehicleClass]!.row}, ${INDIA_ELECTRIC_TRUCKS[form.vehicleClass]!.kwhPerTkm} kWh per tonne-km), with charging losses.`
-                      : "GLEC v3.3 has no Indian electric value for this class, so energy use is estimated on Indian loading."} For primary data, switch to the fuel-based method and enter kWh from charging records.</p>
-                  )}
+                  {form.roadFuel === "electric" && INDIA_ELECTRIC_TRUCKS[form.vehicleClass] && <EvBreakdown vehicleClass={form.vehicleClass} grid={form.gridFactor} />}
                 </div>
               )}
-              {form.mode === "courier" && (
-                <div className="grid items-start gap-3">
-                  {([["firstVehicle", "First-mile vehicle"], ["midVehicle", "Line-haul vehicle"], ["lastVehicle", "Last-mile vehicle"]] as const).map(([key, label]) => (
-                    <Field key={key} label={label}><Select value={form[key]} onChange={(value) => set({ [key]: value } as Partial<Form>)} options={ROAD_CLASSES.map((item) => ({ value: item.id, label: `${item.label} (${item.gvw})` }))} /></Field>
-                  ))}
-                  <p className="text-[13px] text-grey-600">Includes two hub transshipments ({HUB_TYPES.transshipment.ambient} kg CO₂e per tonne each, GLEC v3.3 Table 3).{settings.factorSet === "temt" && " Each leg uses TEMT's courier defaults."}</p>
-                </div>
-              )}
+              {form.mode === "courier" && <p className="text-[14px] leading-relaxed text-grey-700">Each hub adds one transshipment: {HUB_TYPES.transshipment.ambient} kg CO₂e per tonne handled (GLEC v3.3 Table 3, Fraunhofer IML default for hubs, which covers Indian hubs). The vehicles for each leg are chosen in the route above; each leg uses TEMT's courier defaults for first mile, line haul and last mile.</p>}
               {form.mode === "rail" && <p className="text-[14px] leading-relaxed text-grey-700">Indian Railways average for mixed diesel and electric traction. The distance is measured station to station; to add road transport to and from the stations, use <Link href="/app/compare/" className="font-semibold text-maroon-700 underline">Compare modes</Link> or the <Link href="/app/chain/" className="font-semibold text-maroon-700 underline">chain builder</Link>.</p>}
               {form.mode === "air" && (!form.origin?.country || !form.destination?.country || (form.origin.country === "IN" && form.destination.country === "IN")
                 ? <p className="text-[14px] leading-relaxed text-grey-700">Indian domestic air uses GLEC v3.3's Indian value for all aircraft: {fmt((INDIA_DOMESTIC_AIR.wtt + INDIA_DOMESTIC_AIR.ttw) * 1000, 0)} g CO₂e per tonne-km, from DGCA traffic and fuel data, on the great-circle distance plus GLEC's 95 km allowance for routing and holding.</p>
                 : <p className="text-[14px] leading-relaxed text-grey-700">International air uses GLEC v3.3's Table 1 values for aircraft type unknown: {fmt((INTERNATIONAL_AIR.shortHaul.wtt + INTERNATIONAL_AIR.shortHaul.ttw) * 1000, 0)} g CO₂e per tonne-km for flights under 1,500 km and {fmt((INTERNATIONAL_AIR.longHaul.wtt + INTERNATIONAL_AIR.longHaul.ttw) * 1000, 0)} g for longer flights, on the great-circle distance plus GLEC's 95 km allowance for routing and holding.</p>)}
               {form.mode === "sea" && (
-                <div className="grid gap-4">
-                  <Segmented ariaLabel="Sea calculation basis" value={form.seaBasis} onChange={(seaBasis) => set({ seaBasis })} options={[{ value: "lane", label: "Container by trade lane" }, { value: "vessel", label: "Vessel type and size" }]} />
-                  {form.seaBasis === "lane" ? (
-                    <div className="grid items-start gap-3 md:grid-cols-2">
-                      <div className="md:col-span-2"><Field label="Trade lane" hint={form.tradeLaneEdited ? undefined : "Suggested from the route"}><Select value={form.tradeLane} onChange={(tradeLane) => set({ tradeLane, tradeLaneEdited: true })} options={TRADE_LANES.map((lane) => ({ value: lane.id, label: lane.label }))} /></Field></div>
-                      <Field label="Container"><Segmented ariaLabel="Container type" value={form.containerType} onChange={(containerType) => set({ containerType })} options={[{ value: "dry", label: "Dry" }, { value: "reefer", label: "Reefer" }]} /></Field>
-                      <Field label="Cargo per TEU"><Select value={String(form.tonnesPerTeu)} onChange={(value) => set({ tonnesPerTeu: Number(value) })} options={TEU_LOADS.map((item) => ({ value: String(item.tonnes), label: `${item.label} (${item.tonnes} t)` }))} /></Field>
-                    </div>
-                  ) : (
-                    <Field label="Vessel type and size"><Select value={form.vesselId} onChange={(vesselId) => set({ vesselId })} options={VESSELS.map((vessel) => ({ value: vessel.id, label: `${vessel.type}, ${vessel.size}` }))} /></Field>
-                  )}
+                <div className="grid gap-3">
+                  <VesselPicker value={form.vesselId} onChange={(vesselId) => set({ vesselId, seaBasis: "vessel" })} />
+                  <p className="text-[13px] leading-relaxed text-grey-600">TEMT's sea factors by vessel type and size, from the TCI–IIMB Supply Chain Sustainability Lab (GLEC v3.3 Tables 14–17 for the one type TEMT does not cover, Ro-Pax ferries). For container cargo choose Container ship and the ship's size in TEU.</p>
                 </div>
               )}
               {form.mode === "iww" && <Field label="Inland vessel" hint="International defaults, based mainly on European operations. Use operator data for National Waterways where available."><Select value={form.iwwVesselId} onChange={(iwwVesselId) => set({ iwwVesselId })} options={IWW_VESSELS.map((vessel) => ({ value: vessel.id, label: vessel.label }))} /></Field>}
@@ -604,16 +722,15 @@ export function CalculateView() {
                 <StageBar ttw={result.ttwKg} wtt={result.wttKg} hub={result.hubKg} />
                 <dl className="grid grid-cols-2 gap-3 text-[13px]">
                   {([
-                    mainLeg.method === "distance"
-                      ? ["Emission factor", `${fmt(result.intensityG, 1)} g CO₂e/t-km`]
-                      : ["Emission factor", form.fuelUnit === "l" && FUELS[form.fuelId].density ? `${fmt((mainLeg.factor.wtt + mainLeg.factor.ttw) * FUELS[form.fuelId].density!, 2)} kg CO₂e/litre` : `${fmt(mainLeg.factor.wtt + mainLeg.factor.ttw, 2)} ${mainLeg.factor.unit}`],
+                    ...factorRows(mainLeg, result, form, fuelBased),
                     ["Intensity per ton", `${fmt(result.kgPerTonne, 1)} kg CO₂e/ton`],
                     ["Transport activity", result.tonneKm > 0 ? `${fmt(result.tonneKm, 0)} t-km` : "No route given"],
-                    ["Distance", result.distanceKm > 0 ? `${fmt(result.distanceKm, 0)} km · ${form.distanceSource === "manual" ? "entered" : "calculated"}` : "–"],
+                    ["Distance", result.distanceKm > 0 ? `${fmt(result.distanceKm, 0)} km · ${form.mode === "courier" ? "3 legs" : form.distanceSource === "manual" ? "entered" : "calculated"}` : "–"],
                   ] as [string, string][]).map(([label, value]) => (
                     <div key={label} className="rounded-lg bg-stone-50 p-3"><dt className="text-xs text-grey-600">{label}</dt><dd className="num mt-0.5 font-bold">{value}</dd></div>
                   ))}
                 </dl>
+                <Strategies mode={form.mode} result={result} vehicleClass={form.vehicleClass} roadFuel={form.roadFuel} vesselId={form.vesselId} electric={form.mode === "road" && (form.roadFuel === "electric" || (fuelBased && form.fuelId === "electricity"))} compareHref={compareHref} />
                 <div className="flex flex-wrap gap-2">
                   <span className={cx("badge", result.dataQuality === "primary" ? "badge-ok" : "badge-stone")}>{result.dataQuality === "primary" && <BadgeCheck size={12} aria-hidden="true" />}{result.dataQuality === "primary" ? "Primary data" : result.dataQuality === "modelled" ? "Modelled data" : "Default factors"}</span>
                   {result.legs.some((leg) => leg.uplifts.length) && <span className="badge badge-info">Adjusted</span>}
@@ -637,7 +754,7 @@ export function CalculateView() {
             </div>
           </div>
           {result && !fuelBased && form.origin && form.destination && hasCoords(form.origin) && hasCoords(form.destination) && (form.mode === "road" || form.mode === "rail") && (
-            <Link prefetch={false} href={`/app/compare/?from=${encodeURIComponent(form.origin.label)}&to=${encodeURIComponent(form.destination.label)}&t=${tonnes}`} className="mt-3 flex shrink-0 items-center justify-between gap-3 rounded-xl border border-dashed border-maroon-300 bg-maroon-50/60 px-4 py-3 text-[13.5px] font-semibold text-maroon-800 transition hover:bg-maroon-50">
+            <Link prefetch={false} href={compareHref!} onClick={() => saveHandoff({ from: form.origin, to: form.destination, tonnes })} className="mt-3 flex shrink-0 items-center justify-between gap-3 rounded-xl border border-dashed border-maroon-300 bg-maroon-50/60 px-4 py-3 text-[13.5px] font-semibold text-maroon-800 transition hover:bg-maroon-50">
               Could another mode be cleaner? Compare door to door <ArrowLeftRight size={16} aria-hidden="true" />
             </Link>
           )}

@@ -1,4 +1,4 @@
-import { calculateShipment, seaRoute, suggestTradeLane, IWW_VESSELS, TRADE_LANES, VESSELS, type DistanceMethod, type FactorSetId, type FuelId, type HubInput, type LegInput, type RoadClassId, type TransportMode } from "@temt/calculator";
+import { calculateShipment, DEFAULT_VESSEL_ID, seaRoute, suggestTradeLane, IWW_VESSELS, TRADE_LANES, VESSELS, type DistanceMethod, type FactorSetId, type FuelId, type HubInput, type LegInput, type RoadClassId, type TransportMode } from "@temt/calculator";
 import { buildRecord, refSequence, vehicleForTonnes } from "./builders";
 import { MODE_PLACE_KINDS, TERMINAL_KINDS, compactLabel, stationPlace, estimateDistance, hasCoords, measureDistance, nearestAirport, nearestIndianPort, nearestTerminal, resolvePlace, type Place, type PlaceKind } from "./places";
 import { loadStations, nearestStation } from "./rail";
@@ -291,7 +291,7 @@ function roadKinds(text: string): PlaceKind[] {
 /** The distance given in the file, else one calculated from the places (rail over the Indian Railways network). */
 async function distanceFor(mode: TransportMode, from: Place, to: Place, given: number | undefined, messages: string[]): Promise<{ km: number; method: DistanceMethod } | undefined> {
   if (given !== undefined && !Number.isNaN(given) && given > 0) return { km: given, method: "user" };
-  const estimate = mode === "rail" ? await measureDistance(mode, from, to) : estimateDistance(mode, from, to);
+  const estimate = mode === "rail" || mode === "sea" ? await measureDistance(mode, from, to) : estimateDistance(mode, from, to);
   if (estimate) { messages.push(`Distance calculated: ${Math.round(estimate.km).toLocaleString("en-IN")} km${estimate.method === "rail-network" ? " on the rail network" : estimate.method === "iww-network" ? " along the waterway" : estimate.method === "sea-route" ? " over sea lanes" : ""}.`); return { km: Math.round(estimate.km), method: estimate.method }; }
   return undefined;
 }
@@ -469,7 +469,7 @@ async function ewayRows(data: unknown, options: ImportOptions): Promise<ImportRo
     const t = tonnes || 1;
     const leg: LegInput = { mode, tonnes: t, distanceKm: dist?.km };
     if (mode === "road") Object.assign(leg, { vehicleClass: vehicleForTonnes(t), fuel: "diesel" });
-    if (mode === "sea") Object.assign(leg, { seaBasis: "lane", tradeLane: "intra-me-india", containerType: "dry", tonnesPerTeu: 10 });
+    if (mode === "sea") Object.assign(leg, { seaBasis: "vessel", vesselId: DEFAULT_VESSEL_ID });
     out.push(finish({ line: index + 1, ref: str(bill.ewbNo) || str(bill.docNo), date: parseDate(bill.docDate), businessUnit: options.businessUnit, commodity: str(items[0]?.productName) || "General cargo", origin: from, destination: to,
       direction: options.direction, paidBy: options.paidBy ?? "company", legs: [leg], legMeta: [{ from, to, distanceMethod: declared ? "user" : dist?.method ?? "user" }], hubs: [], kind: "single", source: "ewaybill", messages: declared ? [`Distance from e-way bill: ${declared} km.`, ...messages] : messages, errors }, options, newRef));
   }

@@ -9,7 +9,9 @@ import { ToastProvider, cx } from "../ui";
 import { Brand } from "../brand";
 import { openCopilot } from "../copilot/copilot";
 import { Onboarding } from "./onboarding";
-import { AccountMenu, SyncConflictDialog } from "./account-menu";
+import { AccountMenu, SyncConflictDialog, syncLabel } from "./account-menu";
+import { GuestBanner, GuestSaveDialog } from "./guest";
+import { useAccount } from "@/lib/account";
 
 export const NAV = [
   { href: "/app/", label: "Overview", icon: LayoutDashboard, tour: "nav-overview" },
@@ -66,8 +68,9 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
 
 function TopBar({ onMenu }: { onMenu: () => void }) {
   const settings = useStore((state) => state.settings);
-  const storage = useStore((state) => state.storage);
+  const guest = useStore((state) => state.keeping === "guest");
   const hydrated = useStore((state) => state.hydrated);
+  const sync = useAccount((value) => value.sync);
   const samples = useStore((state) => state.shipments.some((row) => row.source === "sample"));
   // The dashboard carries its own sample-data banner, so the pill would repeat it there.
   const onDashboard = (usePathname() ?? "").replace(/\/$/, "") === "/app";
@@ -76,7 +79,7 @@ function TopBar({ onMenu }: { onMenu: () => void }) {
       <button type="button" className="btn btn-ghost btn-icon xl:hidden" onClick={onMenu} aria-label="Open navigation"><Menu size={20} /></button>
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-semibold text-grey-800">{settings.organisation.name || "Your organisation"}</p>
-        <p className="hidden text-xs text-grey-500 sm:block">{hydrated ? (storage === "memory" ? "Session only" : "Saved privately in this browser") : "Loading workspace…"}</p>
+        <p className="hidden text-xs text-grey-500 sm:block">{!hydrated ? "Loading workspace…" : guest ? "Guest: nothing is saved" : `Your account · ${syncLabel(sync)}`}</p>
       </div>
       {samples && !onDashboard && <Link prefetch={false} href="/app/settings/#data" className="hidden rounded-full bg-[#fdf6e8] px-3 py-1.5 text-xs font-bold text-[#6b4a06] ring-1 ring-[#f0dfb5] sm:inline-flex" title="This workspace includes synthetic sample shipments">Sample data</Link>}
       <AccountMenu />
@@ -116,10 +119,12 @@ export function AppShell({ children }: { children: ReactNode }) {
         )}
         <div className="app-content xl:pl-[264px]">
           <TopBar onMenu={() => setMenuOpen(true)} />
+          <GuestBanner />
           <main id="main" className="mx-auto w-full max-w-[1320px] px-4 pb-24 pt-6 md:px-8 md:pt-8"><div key={pathname} className="page-enter">{children}</div></main>
         </div>
         <Onboarding />
         <SyncConflictDialog />
+        <GuestSaveDialog />
       </div>
     </ToastProvider>
   );

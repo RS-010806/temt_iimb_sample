@@ -5,13 +5,13 @@ import { useContext, useEffect, useMemo, useState, type FormEvent, type ReactNod
 import { LogIn, CheckCircle2, CloudUpload, Download, Eye, EyeOff, FileClock, History, KeyRound, LaptopMinimal, LoaderCircle, LogOut, MonitorSmartphone, ShieldCheck, Trash2, UserRound } from "lucide-react";
 import { MODE_LABELS, type TransportMode } from "@temt/calculator";
 import {
-  ApiError, changePassword, deleteAccount, downloadAccountExport, listActivity, listReports, listSessions, retrySync, revokeOtherSessions, revokeSession, signIn, signOut, signUp,
+  changePassword, deleteAccount, downloadAccountExport, listActivity, listReports, listSessions, retrySync, revokeOtherSessions, revokeSession, signIn, signOut, signUp,
   updateProfile, useAccount, workspaceSummary, type ActivityInfo, type ReportInfo, type SessionInfo, type WorkspaceSummary,
 } from "@/lib/account";
 import { totals } from "@/lib/analytics";
 import { EXPORT_FORMATS } from "@/lib/exports/common";
 import { emissionsText, fmt, formatDate } from "@/lib/format";
-import { actions, useComputed } from "@/lib/store";
+import { useComputed } from "@/lib/store";
 import { relative, SyncIcon, syncLabel } from "../account-menu";
 import { Field, FieldIdContext, Modal, PageHeader, Segmented, cx, useToast } from "../../ui";
 
@@ -20,6 +20,25 @@ const ACTIVITY: Record<string, string> = {
   sessions_revoked: "Other sessions signed out", workspace_synced: "Workspace synced", report_generated: "Report generated",
 };
 const message = (error: unknown) => (error instanceof Error ? error.message : "Something went wrong.");
+
+/** Industries offered at sign-up; anything else goes under "Other". */
+export const INDUSTRIES = [
+  "Automotive and auto components", "Cement and building materials", "Chemicals and fertilisers", "Consumer goods (FMCG)", "E-commerce and retail",
+  "Electronics and electricals", "Energy, oil and gas", "Food and agriculture", "Logistics and transport services", "Metals and mining",
+  "Pharmaceuticals and healthcare", "Textiles and apparel", "Paper, packaging and plastics", "Engineering and capital goods",
+  "Research, consulting and education", "Government and public sector", "Other",
+] as const;
+
+function IndustrySelect({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  const id = useContext(FieldIdContext);
+  const listed = (INDUSTRIES as readonly string[]).includes(value);
+  return (
+    <select id={id} className="input" value={listed || !value ? value : "Other"} onChange={(event) => onChange(event.target.value)} required>
+      <option value="" disabled>Choose an industry</option>
+      {INDUSTRIES.map((industry) => <option key={industry} value={industry}>{industry}</option>)}
+    </select>
+  );
+}
 
 function Card({ title, description, icon, children, className }: { title: string; description?: ReactNode; icon: ReactNode; children: ReactNode; className?: string }) {
   return (
@@ -49,7 +68,7 @@ function StorageNote() {
   if (!storage || storage.persistent) return null;
   return (
     <p className="callout callout-warn text-[13px]">
-      This server is running with temporary account storage, so accounts reset when it restarts. Your workspace always stays saved in this browser. The site owner can connect a free Postgres database to keep accounts permanently.
+      TEMT's cloud database is not connected yet, so accounts reset when the server restarts. Work you saved stays in this browser and uploads again when you sign up again. The site owner connects the database once (see the deployment guide).
     </p>
   );
 }
@@ -57,7 +76,7 @@ function StorageNote() {
 export function AuthPanel({ initialMode = "signin", onSignedIn, onModeChange }: { initialMode?: "signin" | "signup"; onSignedIn?: () => void; onModeChange?: (mode: "signin" | "signup") => void }) {
   const [mode, setMode] = useState<"signin" | "signup">(initialMode);
   useEffect(() => setMode(initialMode), [initialMode]);
-  const [form, setForm] = useState({ name: "", organisation: "", jobTitle: "", email: "", password: "" });
+  const [form, setForm] = useState({ name: "", organisation: "", industry: "", city: "", jobTitle: "", email: "", password: "" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const set = (patch: Partial<typeof form>) => setForm((current) => ({ ...current, ...patch }));
@@ -66,7 +85,11 @@ export function AuthPanel({ initialMode = "signin", onSignedIn, onModeChange }: 
     setBusy(true); setError(undefined);
     try {
       if (mode === "signin") await signIn({ email: form.email, password: form.password });
-      else await signUp({ name: form.name, organisation: form.organisation, jobTitle: form.jobTitle, email: form.email, password: form.password });
+      else {
+        if (!form.organisation.trim()) throw new Error("Enter your organisation's name.");
+        if (!form.industry) throw new Error("Choose your organisation's industry.");
+        await signUp({ name: form.name, organisation: form.organisation, industry: form.industry, city: form.city, jobTitle: form.jobTitle, email: form.email, password: form.password });
+      }
       onSignedIn?.();
     } catch (caught) { setError(message(caught)); } finally { setBusy(false); }
   };
@@ -74,11 +97,11 @@ export function AuthPanel({ initialMode = "signin", onSignedIn, onModeChange }: 
     <div className="grid gap-6 lg:grid-cols-[1.05fr_1fr]">
       <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-maroon-800 via-maroon-900 to-maroon-950 p-7 text-white">
         <p className="eyebrow eyebrow-light">TEMT account</p>
-        <h2 className="display mt-2 text-[30px] leading-tight">Your freight footprint, on every device.</h2>
-        <p className="mt-3 max-w-md text-[15px] leading-relaxed text-maroon-100">TEMT works without an account. Sign in when you want a secure copy of your workspace and a record of what you have reported.</p>
+        <h2 className="display mt-2 text-[30px] leading-tight">Your organisation's freight footprint, saved in one place.</h2>
+        <p className="mt-3 max-w-md text-[15px] leading-relaxed text-maroon-100">Anyone can try TEMT as a guest. An account saves your shipments, settings and reports to your organisation's workspace in TEMT's cloud database.</p>
         <ul className="mt-6 grid gap-3 text-[14px]">
           {[
-            [CloudUpload, "Sync shipments and settings across browsers and devices"],
+            [CloudUpload, "Save shipments and settings to the cloud and open them on any device"],
             [FileClock, "Keep a history of every report you generate"],
             [MonitorSmartphone, "See active sessions and sign out anywhere"],
             [Download, "Download or delete everything with one click"],
@@ -92,14 +115,16 @@ export function AuthPanel({ initialMode = "signin", onSignedIn, onModeChange }: 
           <div className="grid items-start gap-4 sm:grid-cols-2">
             <Field label="Your name"><input className="input" value={form.name} onChange={(event) => set({ name: event.target.value })} autoComplete="name" required /></Field>
             <Field label="Job title" hint="Optional"><input className="input" value={form.jobTitle} onChange={(event) => set({ jobTitle: event.target.value })} autoComplete="organization-title" /></Field>
-            <div className="sm:col-span-2"><Field label="Organisation" hint="Optional"><input className="input" value={form.organisation} onChange={(event) => set({ organisation: event.target.value })} autoComplete="organization" /></Field></div>
+            <div className="sm:col-span-2"><Field label="Organisation" hint="The company or institution whose freight you measure"><input className="input" value={form.organisation} onChange={(event) => set({ organisation: event.target.value })} autoComplete="organization" required /></Field></div>
+            <Field label="Industry"><IndustrySelect value={form.industry} onChange={(industry) => set({ industry })} /></Field>
+            <Field label="City" hint="Optional"><input className="input" value={form.city} onChange={(event) => set({ city: event.target.value })} autoComplete="address-level2" /></Field>
           </div>
         )}
         <Field label="Work email"><input className="input" type="email" value={form.email} onChange={(event) => set({ email: event.target.value })} autoComplete="email" required /></Field>
         <Field label="Password" hint={mode === "signup" ? "At least 10 characters. A short phrase works well." : undefined}><PasswordInput value={form.password} onChange={(password) => set({ password })} autoComplete={mode === "signup" ? "new-password" : "current-password"} /></Field>
         {error && <p className="callout callout-warn text-[13px]" role="alert">{error}</p>}
         <button type="submit" className="btn btn-primary" disabled={busy}>{busy && <LoaderCircle size={16} className="animate-spin" aria-hidden="true" />}{mode === "signin" ? "Sign in" : "Create account"}</button>
-        <p className="text-[12.5px] leading-relaxed text-grey-600">{mode === "signin" ? "After you sign in, this browser's workspace is compared with your account and kept in sync." : "Your current workspace becomes the first copy in your account."}</p>
+        <p className="text-[12.5px] leading-relaxed text-grey-600">{mode === "signin" ? "Your saved work opens as soon as you sign in. Anything you saved as a guest during this visit is added to it." : "Anything you saved as a guest during this visit becomes the first work in your new account."}</p>
         <StorageNote />
       </form>
     </div>
@@ -152,9 +177,9 @@ function WorkspaceCard() {
 function ProfileCard() {
   const user = useAccount((value) => value.user)!;
   const toast = useToast();
-  const [form, setForm] = useState({ name: user.name, organisation: user.organisation, jobTitle: user.jobTitle });
+  const [form, setForm] = useState({ name: user.name, organisation: user.organisation, industry: user.industry ?? "", city: user.city ?? "", jobTitle: user.jobTitle });
   const [busy, setBusy] = useState(false);
-  const dirty = form.name !== user.name || form.organisation !== user.organisation || form.jobTitle !== user.jobTitle;
+  const dirty = form.name !== user.name || form.organisation !== user.organisation || form.industry !== (user.industry ?? "") || form.city !== (user.city ?? "") || form.jobTitle !== user.jobTitle;
   return (
     <Card title="Profile" description={`Signed in as ${user.email} since ${formatDate(user.createdAt.slice(0, 10))}.`} icon={<UserRound size={18} aria-hidden="true" />}>
       <form className="grid gap-4" onSubmit={async (event) => { event.preventDefault(); setBusy(true); try { await updateProfile(form); toast({ tone: "ok", message: "Profile saved." }); } catch (caught) { toast({ tone: "warn", message: message(caught) }); } finally { setBusy(false); } }}>
@@ -162,6 +187,8 @@ function ProfileCard() {
         <div className="grid items-start gap-4 sm:grid-cols-2">
           <Field label="Organisation"><input className="input" value={form.organisation} onChange={(event) => setForm({ ...form, organisation: event.target.value })} autoComplete="organization" /></Field>
           <Field label="Job title"><input className="input" value={form.jobTitle} onChange={(event) => setForm({ ...form, jobTitle: event.target.value })} autoComplete="organization-title" /></Field>
+          <Field label="Industry"><IndustrySelect value={form.industry} onChange={(industry) => setForm({ ...form, industry })} /></Field>
+          <Field label="City"><input className="input" value={form.city} onChange={(event) => setForm({ ...form, city: event.target.value })} autoComplete="address-level2" /></Field>
         </div>
         <button type="submit" className="btn btn-primary justify-self-start" disabled={!dirty || busy}>Save profile</button>
       </form>
@@ -239,7 +266,6 @@ function ActivityCard() {
 function DangerCard() {
   const [open, setOpen] = useState(false);
   const [password, setPassword] = useState("");
-  const [clearLocal, setClearLocal] = useState(false);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   return (
@@ -250,12 +276,11 @@ function DangerCard() {
       </div>
       <Modal open={open} onClose={() => setOpen(false)} title="Delete your TEMT account?" footer={<>
         <button type="button" className="btn btn-ghost" onClick={() => setOpen(false)}>Cancel</button>
-        <button type="button" className="btn btn-danger" disabled={!password || busy} onClick={async () => { setBusy(true); setError(undefined); try { await deleteAccount(password); if (clearLocal) actions.clearShipments(); setOpen(false); } catch (caught) { setError(message(caught)); } finally { setBusy(false); } }}>Delete permanently</button>
+        <button type="button" className="btn btn-danger" disabled={!password || busy} onClick={async () => { setBusy(true); setError(undefined); try { await deleteAccount(password); setOpen(false); } catch (caught) { setError(message(caught)); } finally { setBusy(false); } }}>Delete permanently</button>
       </>}>
         <div className="grid gap-4">
-          <p className="text-[14px] text-grey-700">This cannot be undone. Download your data first if you may need it.</p>
+          <p className="text-[14px] text-grey-700">This cannot be undone. Your workspace is also removed from this browser. Download your data first if you may need it.</p>
           <Field label="Confirm with your password"><PasswordInput value={password} onChange={setPassword} autoComplete="current-password" /></Field>
-          <label className="flex items-center gap-2 text-[13px]"><input type="checkbox" checked={clearLocal} onChange={(event) => setClearLocal(event.target.checked)} /> Also remove the shipments saved in this browser</label>
           {error && <p className="callout callout-warn text-[13px]" role="alert">{error}</p>}
         </div>
       </Modal>
@@ -266,20 +291,20 @@ function DangerCard() {
 export function AccountView() {
   const account = useAccount((value) => value);
   const [confirmSignOut, setConfirmSignOut] = useState(false);
-  const [clearLocal, setClearLocal] = useState(false);
+  const toast = useToast();
   if (account.status === "loading") return <div className="grid min-h-[40vh] place-items-center text-grey-600"><LoaderCircle className="animate-spin" aria-label="Loading account" /></div>;
   if (account.status === "unavailable") {
     return (
       <div>
         <PageHeader eyebrow="Account" title="Account" description="Sign-in needs TEMT's server, which could not be reached." />
-        <p className="callout callout-info max-w-2xl text-[14px]">Everything else in TEMT works without an account, and your workspace is saved in this browser. Try again later, or use Settings to back up the workspace to a file.</p>
+        <p className="callout callout-info max-w-2xl text-[14px]">You can still calculate. If you were signed in, your work stays in this browser and syncs to your account when the server is back. Try again in a minute: a sleeping server can take up to a minute to wake.</p>
       </div>
     );
   }
   if (account.status === "signed-out") {
     return (
       <div>
-        <PageHeader eyebrow="Account" title="You are not signed in" description="TEMT works without an account. Sign in to keep a synced, secure copy of your workspace and report history." />
+        <PageHeader eyebrow="Account" title="You are not signed in" description="As a guest you can try everything, but nothing is saved. Sign in or create a free account to save shipments and reports to your organisation's workspace in the cloud." />
         <Link prefetch={false} href="/signin/?next=/app/account/" className="btn btn-primary"><LogIn size={16} aria-hidden="true" /> Sign in or create an account</Link>
       </div>
     );
@@ -287,7 +312,7 @@ export function AccountView() {
   const user = account.user!;
   return (
     <div>
-      <PageHeader eyebrow="Account" title={user.name} description={[user.jobTitle, user.organisation].filter(Boolean).join(" · ") || user.email}
+      <PageHeader eyebrow="Account" title={user.name} description={[user.jobTitle, user.organisation, user.industry, user.city].filter(Boolean).join(" · ") || user.email}
         actions={<button type="button" className="btn btn-secondary" onClick={() => setConfirmSignOut(true)}><LogOut size={16} aria-hidden="true" /> Sign out</button>} />
       <div className="mb-6"><StorageNote /></div>
       <div className="grid gap-6 xl:grid-cols-2">
@@ -300,10 +325,9 @@ export function AccountView() {
       </div>
       <Modal open={confirmSignOut} onClose={() => setConfirmSignOut(false)} title="Sign out of TEMT?" footer={<>
         <button type="button" className="btn btn-ghost" onClick={() => setConfirmSignOut(false)}>Cancel</button>
-        <button type="button" className="btn btn-primary" onClick={async () => { await signOut(); if (clearLocal) actions.clearShipments(); setConfirmSignOut(false); }}>Sign out</button>
+        <button type="button" className="btn btn-primary" onClick={async () => { const { synced } = await signOut(); setConfirmSignOut(false); if (!synced) toast({ tone: "warn", message: "Some changes had not reached your account. They stay in this browser and sync when you next sign in here." }); }}>Sign out</button>
       </>}>
-        <p className="text-[14px] text-grey-700">Your account keeps its synced copy. {account.sync.status === "synced" ? "Everything in this browser is synced." : "Some changes in this browser may not be synced yet."}</p>
-        <label className="mt-4 flex items-center gap-2 text-[13px]"><input type="checkbox" checked={clearLocal} onChange={(event) => setClearLocal(event.target.checked)} /> Remove the shipments saved in this browser (for shared computers)</label>
+        <p className="text-[14px] text-grey-700">Your work stays saved in your account. Signing out removes it from this browser, so the next person here starts as a guest.</p>
       </Modal>
     </div>
   );

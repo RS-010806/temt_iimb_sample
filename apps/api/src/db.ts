@@ -90,6 +90,12 @@ const MIGRATIONS = [
   `CREATE INDEX IF NOT EXISTS temt_login_failures_idx ON temt_login_failures (key, at)`,
 ];
 
+/** Columns added after the first release: created on databases that predate them, with an empty default. */
+const ADDED_COLUMNS: [table: string, column: string][] = [
+  ["temt_users", "industry"],
+  ["temt_users", "city"],
+];
+
 const TABLES = ["temt_users", "temt_sessions", "temt_workspaces", "temt_reports", "temt_activity", "temt_login_failures"];
 const SCHEMA = "temt";
 
@@ -102,13 +108,15 @@ export function postgresConnection(url: string, ca?: string) {
   let parsed: URL;
   try { parsed = new URL(url); } catch { return { connectionString: url, ssl: ca ? { ca, rejectUnauthorized: true } : undefined }; }
   const mode = parsed.searchParams.get("sslmode") ?? undefined;
-  for (const key of ["sslmode", "sslrootcert", "sslcert", "sslkey", "uselibpqcompat"]) parsed.searchParams.delete(key);
+  // Neon's connection strings ask for SCRAM channel binding, which node-postgres takes as an option, not a URL parameter.
+  const channelBinding = parsed.searchParams.get("channel_binding") === "require" ? true : undefined;
+  for (const key of ["sslmode", "sslrootcert", "sslcert", "sslkey", "uselibpqcompat", "channel_binding"]) parsed.searchParams.delete(key);
   const local = ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname);
   const ssl = mode === "disable" || (local && !mode) ? false
     : ca ? { ca, rejectUnauthorized: true }
     : mode === "verify-full" || mode === "verify-ca" ? { rejectUnauthorized: true }
     : { rejectUnauthorized: false };
-  return { connectionString: parsed.toString(), ssl };
+  return { connectionString: parsed.toString(), ssl, enableChannelBinding: channelBinding };
 }
 
 async function postgres(url: string, ca?: string): Promise<Db> {
@@ -149,6 +157,12 @@ async function embedded(dataDir?: string): Promise<Db> {
 /** Create the tables on any database that implements `query`. */
 export async function migrate<T extends Db>(db: T): Promise<T> {
   for (const statement of MIGRATIONS) await db.query(statement);
+  for (const [table, column] of ADDED_COLUMNS) {
+    if (db.mode === "postgres") await db.query(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS ${column} TEXT NOT NULL DEFAULT ''`);
+    else if (!(await db.query<{ name: string }>(`PRAGMA table_info(${table})`)).some((row) => row.name === column)) {
+      await db.query(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT NOT NULL DEFAULT ''`);
+    }
+  }
   if (db.mode === "postgres") {
     // Only the API's own database role (the table owner) reads these tables; with row-level security on and no
     // policies, any other role, such as a hosted Data API's anonymous role, sees nothing.

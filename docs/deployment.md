@@ -1,6 +1,6 @@
 # Deployment
 
-TEMT is one repository with three parts that build from the root: the shared calculator (`packages/calculator`), the static web app (`apps/web`) and the Express API (`apps/api`). The web app calls the API at `/api` on its own origin, so the account session cookie is always first-party. Nothing here needs a paid plan.
+TEMT is one repository with three parts that build from the root: the shared calculator (`packages/calculator`), the static web app (`apps/web`) and the Express API (`apps/api`). The web app calls the API at `/api` on its own origin, so the account session cookie is always first-party. Everything runs on free plans; the paid upgrades worth having are listed in the README.
 
 ## Render
 
@@ -13,16 +13,23 @@ TEMT is one repository with three parts that build from the root: the shared cal
 
 The static site rewrites `/api/*` to the API service, so the browser only ever talks to `https://temt-iimb-sample.onrender.com`. Both services deploy automatically when GitHub Actions passes on `main`.
 
-### Keeping accounts permanently (Supabase)
+### Keeping accounts permanently (the cloud database)
 
-Without a database the API keeps accounts in Node's built-in SQLite, in memory: accounts work, but they reset whenever the free API restarts or sleeps, and the Account page says so. The project's Supabase database (`ttccuzmgjswhhqgzfkjt`) keeps them permanently:
+Saving needs an account: guests can use every part of TEMT, but their work stays in memory for the visit and moves into their account if they sign in or sign up before leaving. Accounts and each organisation's workspace live in Postgres. Without `DATABASE_URL` the API falls back to Node's built-in SQLite in memory: accounts work, but they reset whenever the free API restarts or sleeps, and `/api/health` reports `"persistent": false`. (The earlier Supabase project no longer exists, so the database is set up fresh.)
 
-1. In the Supabase dashboard, open the project and click **Connect**. Under **Connection string**, choose **Session pooler** (Render has no IPv6, so the direct `db.<ref>.supabase.co` address will not connect) and copy the URI. It looks like `postgresql://postgres.ttccuzmgjswhhqgzfkjt:[YOUR-PASSWORD]@aws-0-<region>.pooler.supabase.com:5432/postgres`.
-2. Replace `[YOUR-PASSWORD]` with the database password (reset it under **Project Settings → Database** if you do not have it). Percent-encode special characters, for example `@` as `%40`.
-3. In Render, open **temt-iimb-api → Environment**, add `DATABASE_URL` with that URI and save. Render redeploys the API, which creates its tables on first start.
+**Recommended: Neon, free plan** (1 GB of storage and 100 compute-hours a month per project; it sleeps after 5 idle minutes and wakes on the next request, and the data is never paused or deleted):
+
+1. Sign up at [neon.com](https://neon.com) and create a project named `temt`, Postgres 16 or later, region **AWS Asia Pacific (Singapore)** to sit next to the Render API.
+2. On the project dashboard click **Connect**, keep **Connection pooling** on and copy the connection string. It looks like `postgresql://neondb_owner:<password>@ep-<name>-pooler.ap-southeast-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require`.
+3. In Render, open **temt-iimb-api → Environment**, add `DATABASE_URL` with that string and save. Render redeploys the API, which creates its tables on first start.
 4. `https://temt-iimb-sample.onrender.com/api/health` should then report `"accounts": { "storage": "postgres", "persistent": true }`.
 
-The API uses the Postgres connection, not Supabase's REST URL or API keys, so no key needs to be stored anywhere. Its tables live in a separate `temt` schema with row-level security turned on: Supabase's public Data API serves only the `public` schema, and its `anon` and `authenticated` roles are refused access, so account data cannot be read with the project's public key. Connections are encrypted; to verify Supabase's certificate as well, paste its CA certificate (**Project Settings → Database → SSL**) into an optional `DATABASE_CA_CERT` variable. Free Supabase projects pause after a week without activity; restore them from the dashboard if that happens. Any other Postgres, such as Neon, works the same way through `DATABASE_URL`.
+**Alternatives**, all through the same `DATABASE_URL`:
+
+- *Render Postgres* (Basic-256mb, about US$6 a month plus storage): create it in the same Singapore region and use its **Internal Database URL**. Render's free Postgres is deleted after 30 days, so it is not suitable.
+- *Supabase*: use the **Session pooler** URI from **Connect** (Render has no IPv6, so the direct `db.<ref>.supabase.co` address will not connect). Free projects pause after a week without activity; the Pro plan (US$25 a month) does not.
+
+The API uses the Postgres connection only, with no REST URL or API keys. `sslmode` and `channel_binding` in the string are honoured; connections are encrypted, and an optional `DATABASE_CA_CERT` variable verifies the provider's certificate as well. TEMT's tables live in their own `temt` schema with row-level security turned on, so a provider's public Data API roles see nothing. New columns are added on start-up, so an existing database is upgraded in place. CI runs the account tests against a real Postgres service on every push.
 
 Other API settings are in the Blueprint: `ALLOWED_ORIGINS` (exact extra origins allowed to call the API cross-origin), `TRUST_PROXY_HOPS` and `NODE_ENV`. The free API sleeps after 15 minutes idle and takes about a minute to wake; the web app keeps working meanwhile because every calculation runs in the browser.
 

@@ -28,6 +28,15 @@ export interface ActivityEntry {
 export interface State {
   hydrated: boolean;
   storage: "indexeddb" | "localstorage" | "memory";
+  /**
+   * "guest": someone trying TEMT without an account. Their workspace lives in memory only: nothing is written to
+   * the browser, and it is gone when the tab closes or reloads (it moves into their account if they sign up).
+   * "account": a signed-in user's workspace, kept in this browser for speed and offline use and synced to the
+   * account in the cloud database.
+   */
+  keeping: "guest" | "account";
+  /** The signed-in user whose workspace this is. */
+  owner?: string;
   shipments: ShipmentRecord[];
   settings: Settings;
   activity: ActivityEntry[];
@@ -45,7 +54,7 @@ export const DEFAULT_SETTINGS: Settings = {
   copilot: { engine: "builtin", endpoint: "http://localhost:11434/v1", model: "qwen2.5:3b" },
 };
 
-const INITIAL: State = { hydrated: false, storage: "memory", shipments: [], settings: DEFAULT_SETTINGS, activity: [] };
+const INITIAL: State = { hydrated: false, storage: "memory", keeping: "guest", shipments: [], settings: DEFAULT_SETTINGS, activity: [] };
 let state: State = INITIAL;
 const listeners = new Set<() => void>();
 
@@ -110,6 +119,16 @@ async function idbSet(key: string, value: unknown): Promise<void> {
   });
 }
 
+async function idbDelete(key: string): Promise<void> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE, "readwrite");
+    tx.objectStore(STORE).delete(key);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
 function lsGet<T>(key: string): T | undefined {
   try {
     const raw = localStorage.getItem(LS_PREFIX + key);
@@ -131,43 +150,129 @@ function lsRemove(key: string) {
   try { localStorage.removeItem(LS_PREFIX + key); } catch { /* storage blocked */ }
 }
 
+/** This browser's copy of a workspace: a signed-in user's (keys prefixed with their id) or, from before accounts were
+ * required, an unowned one, which moves into the first account that signs in here. */
+const keyOf = (owner: string | undefined, name: string) => (owner ? `u:${owner}:${name}` : name);
+/** The user signed in on this browser, so their workspace opens straight away while the session is checked. */
+const SIGNED_IN_KEY = "account";
+
+interface Cached { storage: State["storage"]; shipments?: ShipmentRecord[]; settings?: Partial<Settings>; activity?: ActivityEntry[]; journal: boolean }
+
+async function readCache(owner: string | undefined): Promise<Cached> {
+  let storage: State["storage"] = "indexeddb";
+  let shipments: ShipmentRecord[] | undefined;
+  let settings: Partial<Settings> | undefined;
+  let activity: ActivityEntry[] | undefined;
+  try {
+    [shipments, settings, activity] = await Promise.all([idbGet<ShipmentRecord[]>(keyOf(owner, "shipments")), idbGet<Settings>(keyOf(owner, "settings")), idbGet<ActivityEntry[]>(keyOf(owner, "activity"))]);
+  } catch {
+    storage = "localstorage";
+    shipments = lsGet(keyOf(owner, "shipments"));
+    settings = lsGet(keyOf(owner, "settings"));
+    activity = lsGet(keyOf(owner, "activity"));
+  }
+  // A journal means the last session closed before its final save finished: it holds the newest state.
+  const journal = lsGet<{ shipments: ShipmentRecord[]; settings: Settings; activity: ActivityEntry[] }>(keyOf(owner, "journal"));
+  if (journal && Array.isArray(journal.shipments)) return { storage, ...journal, journal: true };
+  return { storage, shipments, settings, activity, journal: false };
+}
+
+async function clearCache(owner: string | undefined) {
+  for (const name of ["shipments", "settings", "activity"]) {
+    try { await idbDelete(keyOf(owner, name)); } catch { /* IndexedDB unavailable */ }
+    lsRemove(keyOf(owner, name));
+  }
+  lsRemove(keyOf(owner, "journal"));
+}
+
+const guestState = (storage: State["storage"]): State => ({ hydrated: true, storage, keeping: "guest", owner: undefined, shipments: [], settings: normaliseSettings(), activity: [] });
+
 let hydrating: Promise<void> | undefined;
 export function hydrate() {
   if (typeof window === "undefined") return Promise.resolve();
   hydrating ??= (async () => {
-    let storage: State["storage"] = "indexeddb";
-    let shipments: ShipmentRecord[] | undefined;
-    let settings: Partial<Settings> | undefined;
-    let activity: ActivityEntry[] | undefined;
-    try {
-      [shipments, settings, activity] = await Promise.all([idbGet<ShipmentRecord[]>("shipments"), idbGet<Settings>("settings"), idbGet<ActivityEntry[]>("activity")]);
-    } catch {
-      storage = "localstorage";
-      shipments = lsGet("shipments");
-      settings = lsGet("settings");
-      activity = lsGet("activity");
+    const owner = lsGet<string>(SIGNED_IN_KEY);
+    if (!owner) {
+      // A guest: an empty, unsaved workspace. Nothing earlier in this browser is shown until someone signs in.
+      state = guestState(typeof indexedDB === "undefined" ? "localstorage" : "indexeddb");
+      emit();
+      return;
     }
-    // A journal means the last session closed before its final save finished: it holds the newest state.
-    const journal = lsGet<{ shipments: ShipmentRecord[]; settings: Settings; activity: ActivityEntry[] }>("journal");
-    if (journal && Array.isArray(journal.shipments)) ({ shipments, settings, activity } = journal);
+    const cache = await readCache(owner);
     state = {
       hydrated: true,
-      storage,
-      shipments: Array.isArray(shipments) ? shipments : [],
-      settings: normaliseSettings(settings),
-      activity: Array.isArray(activity) ? activity : [],
+      storage: cache.storage,
+      keeping: "account",
+      owner,
+      shipments: Array.isArray(cache.shipments) ? cache.shipments : [],
+      settings: normaliseSettings(cache.settings),
+      activity: Array.isArray(cache.activity) ? cache.activity : [],
     };
     emit();
-    if (journal) void save();
+    if (cache.journal) void save();
   })();
   return hydrating;
+}
+
+/**
+ * Open a signed-in user's workspace: their copy in this browser or, the first time, a copy saved here before accounts
+ * were required. Shipments made as a guest during this visit are kept aside under the account (see `takeGuestWork`)
+ * and added once the account copy is in sync, so a reload while signing in does not lose them.
+ */
+export async function openAccountWorkspace(userId: string) {
+  await hydrate();
+  if (state.keeping === "account" && state.owner === userId) return;
+  const guestWork = state.keeping === "guest" ? state.shipments.filter((row) => row.source !== "sample") : [];
+  if (guestWork.length) lsSet(keyOf(userId, "guest-work"), [...(lsGet<ShipmentRecord[]>(keyOf(userId, "guest-work")) ?? []), ...guestWork]);
+  if (state.keeping === "account") await flushSave();
+  let cache = await readCache(userId);
+  let adopted = false;
+  if (!cache.shipments?.length && !cache.settings) {
+    const unowned = await readCache(undefined);
+    if (unowned.shipments?.length || unowned.settings) { cache = unowned; adopted = true; }
+  }
+  lsSet(SIGNED_IN_KEY, userId);
+  state = {
+    hydrated: true,
+    storage: cache.storage,
+    keeping: "account",
+    owner: userId,
+    shipments: Array.isArray(cache.shipments) ? cache.shipments : [],
+    settings: normaliseSettings(cache.settings),
+    activity: Array.isArray(cache.activity) ? cache.activity : [],
+  };
+  emit();
+  await save();
+  if (adopted) await clearCache(undefined);
+}
+
+/** The shipments a guest made before signing in to this account, handed over once; they stay kept until then. */
+export function takeGuestWork(userId: string): { rows: ShipmentRecord[]; done: () => void } {
+  const key = keyOf(userId, "guest-work");
+  return { rows: lsGet<ShipmentRecord[]>(key) ?? [], done: () => lsRemove(key) };
+}
+
+/**
+ * Close the signed-in workspace (sign-out, an expired session or a deleted account) and continue as a guest.
+ * `forget` removes the account's copy from this browser; keep it when changes have not reached the account yet.
+ */
+export async function closeAccountWorkspace({ forget }: { forget: boolean }) {
+  await hydrate();
+  if (state.keeping !== "account") return;
+  const owner = state.owner;
+  await flushSave();
+  lsRemove(SIGNED_IN_KEY);
+  if (forget) await clearCache(owner);
+  state = guestState(state.storage);
+  emit();
 }
 
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let pendingSave = false;
 let flushRegistered = false;
 function persist() {
-  if (typeof window === "undefined" || !state.hydrated) return;
+  // Guests' work is never written to the browser.
+  if (typeof window === "undefined" || !state.hydrated || state.keeping !== "account") return;
   clearTimeout(saveTimer);
   pendingSave = true;
   // Save straight away if the tab is hidden, reloaded or closed before the short batching delay ends.
@@ -176,8 +281,9 @@ function persist() {
     const flush = () => {
       if (!pendingSave) return;
       clearTimeout(saveTimer);
+      if (state.keeping !== "account") return;
       // IndexedDB writes can be cut off while a page unloads; a synchronous journal survives and is replayed on load.
-      lsSet("journal", { shipments: state.shipments, settings: state.settings, activity: state.activity });
+      lsSet(keyOf(state.owner, "journal"), { shipments: state.shipments, settings: state.settings, activity: state.activity });
       void save();
     };
     window.addEventListener("pagehide", flush);
@@ -189,21 +295,33 @@ function persist() {
 async function save() {
   pendingSave = false;
   const snapshot = state;
+  if (snapshot.keeping !== "account" || !snapshot.owner) return;
+  const key = (name: string) => keyOf(snapshot.owner, name);
   if (snapshot.storage === "indexeddb") {
     try {
-      await Promise.all([idbSet("shipments", snapshot.shipments), idbSet("settings", snapshot.settings), idbSet("activity", snapshot.activity)]);
-      if (!pendingSave) lsRemove("journal");
+      await Promise.all([idbSet(key("shipments"), snapshot.shipments), idbSet(key("settings"), snapshot.settings), idbSet(key("activity"), snapshot.activity)]);
+      if (!pendingSave) lsRemove(key("journal"));
       return;
     } catch {
       state = { ...state, storage: "localstorage" };
       emit();
     }
   }
-  lsSet("shipments", snapshot.shipments);
-  lsSet("settings", snapshot.settings);
-  lsSet("activity", snapshot.activity);
-  if (!pendingSave) lsRemove("journal");
+  lsSet(key("shipments"), snapshot.shipments);
+  lsSet(key("settings"), snapshot.settings);
+  lsSet(key("activity"), snapshot.activity);
+  if (!pendingSave) lsRemove(key("journal"));
 }
+
+/** Write any change still waiting for the batching delay. */
+async function flushSave() {
+  if (!pendingSave) return;
+  clearTimeout(saveTimer);
+  await save();
+}
+
+/** Write the signed-in workspace to this browser now, without waiting for the batching delay. */
+export const flushWorkspace = () => flushSave();
 
 function set(patch: Partial<State>, log?: { action: string; detail: string }) {
   const activity = log ? [{ id: uid("a"), at: new Date().toISOString(), ...log }, ...state.activity].slice(0, 500) : state.activity;
@@ -239,7 +357,7 @@ export const actions = {
     set({ shipments: records }, { action: "Workspace replaced", detail });
   },
   clearShipments() {
-    set({ shipments: [] }, { action: "Workspace cleared", detail: "All shipments removed from this browser" });
+    set({ shipments: [] }, { action: "Workspace cleared", detail: "All shipments removed" });
   },
   updateSettings(patch: Partial<Settings>, detail?: string) {
     const next = { ...state.settings, ...patch };

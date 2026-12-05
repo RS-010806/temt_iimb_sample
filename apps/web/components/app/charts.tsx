@@ -43,11 +43,14 @@ export function BarList({ items, formatValue = (value) => emissionsText(value), 
 export function StageBar({ ttw, wtt, hub, compact = false }: { ttw: number; wtt: number; hub: number; compact?: boolean }) {
   const total = ttw + wtt + hub;
   if (total <= 0) return null;
-  const parts = [
+  const all = [
     { key: "ttw", label: "Tank-to-wheel", hint: "Fuel burned in the vehicle", value: ttw, color: "var(--stage-ttw)" },
     { key: "wtt", label: "Well-to-tank", hint: "Producing and delivering the energy", value: wtt, color: "var(--stage-wtt)" },
     { key: "hub", label: "Hubs and terminals", hint: "Transshipment, storage and terminal handling", value: hub, color: "var(--stage-hub)" },
-  ].filter((part) => part.value > 0);
+  ];
+  const parts = all.filter((part) => part.value > 0);
+  // Tank-to-wheel is always listed, so an electric vehicle shows its zero rather than leaving the line out.
+  const listed = all.filter((part) => part.value > 0 || part.key === "ttw");
   return (
     <div>
       <div className="flex h-3 gap-[2px] overflow-hidden rounded-full" role="img" aria-label={parts.map((part) => `${part.label} ${pct((part.value / total) * 100)}`).join(", ")}>
@@ -55,10 +58,10 @@ export function StageBar({ ttw, wtt, hub, compact = false }: { ttw: number; wtt:
       </div>
       {!compact && (
         <ul className="mt-3 grid gap-1.5 text-[13px]">
-          {parts.map((part) => (
+          {listed.map((part) => (
             <li key={part.key} className="flex items-center justify-between gap-3" title={part.hint}>
-              <span className="flex min-w-0 items-center gap-2"><span className="dot" style={{ background: part.color }} aria-hidden="true" /><span className="truncate font-semibold">{part.label}</span></span>
-              <span className="num shrink-0 text-grey-700">{emissionsText(part.value)} <span className="text-grey-500">{pct((part.value / total) * 100, 0)}</span></span>
+              <span className="flex min-w-0 items-center gap-2"><span className="dot" style={{ background: part.color }} aria-hidden="true" /><span className="truncate font-semibold">{part.label}</span>{part.value === 0 && <span className="truncate text-[12px] text-grey-500">no fuel burned on board</span>}</span>
+              <span className="num shrink-0 text-grey-700">{part.value === 0 ? "0 kg CO₂e" : emissionsText(part.value)} <span className="text-grey-500">{pct((part.value / total) * 100, 0)}</span></span>
             </li>
           ))}
         </ul>

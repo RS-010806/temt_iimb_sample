@@ -75,7 +75,7 @@ export const ARTICLES: Article[] = [
   {
     id: "sea", kind: "concept", title: "How sea and coastal freight are calculated",
     keywords: ["sea", "ship", "vessel", "coastal", "ocean", "container", "teu", "trade lane", "port", "nautical", "bulk", "tanker", "distance adjustment"],
-    body: "Choose **container by trade lane** (per TEU-km, converted with the cargo per TEU: 6, 10 or 14.5 t; TEMT suggests the lane from the route) or a **vessel type and size**, from bulk carriers to tankers. TEMT routes port to port through a sea-lane network and adjusts estimated routes to typical sailed distances. Enter the actual sailed distance when you have it.",
+    body: "Choose the **vessel type and size**: container ships by TEU, bulk carriers, tankers, general cargo, Ro-Ro and more (TEMT's own sea factors by type and size; GLEC v3.3 Tables 14–17 for Ro-Pax ferries). Ports cover India and about 1,600 seaports worldwide (UN/LOCODE), so voyages such as Houston to Chennai work. TEMT routes port to port over shipping lanes: its Indian coastal network, and beyond it the global shipping-lane network (Eurostat searoute, from Oak Ridge National Laboratory), through Suez or Panama where shorter. Estimated routes are adjusted to typical sailed distances; enter the actual sailed distance when you have it.",
   },
   {
     id: "hubs", kind: "concept", title: "Hubs, terminals and warehouses",
@@ -86,12 +86,12 @@ export const ARTICLES: Article[] = [
   {
     id: "ev", kind: "concept", title: "Electric trucks and the Indian grid",
     keywords: ["ev", "electric", "battery", "e-truck", "charging", "grid", "cea", "renewable", "kwh"],
-    body: "Electric legs use electricity × grid factor. TEMT uses the **CEA V22.0** all-India average for FY 2025–26 (0.675 kg CO₂/kWh at generation), applied at the point of use with transmission and distribution losses and upstream fuel production as GLEC v3.3 does: **0.907 kg CO₂e/kWh**. Without measured kWh, TEMT uses **GLEC v3.3's Indian electric-truck values**, which include a 10% charging loss: from 138.3 g CO₂e per tonne-km for a small truck under 3.5 t to 38.7 g for a 55 t articulated truck, against 53–299 g for diesel trucks. Heavy rigid trucks of 20–50 t are not in v3.3 and are estimated on Indian loading. Enter kWh from charging records for primary data, and your supplier's factor for renewable power, where the big gains are.",
+    body: "Electric legs use electricity × grid factor. TEMT uses the **CEA V22.0** all-India average for FY 2025–26 (0.675 kg CO₂/kWh at generation), applied at the point of use with transmission and distribution losses and upstream fuel production as GLEC v3.3 does: **0.907 kg CO₂e/kWh**. Without measured kWh, TEMT uses **GLEC v3.3 Table 13a's Indian electric-truck values**: energy at the vehicle (for example 0.132 kWh per tonne-km under 3.5 t) plus a 10% charging loss and 5% out-of-route distance, times 0.907. That gives 138.3 g CO₂e per tonne-km for a small truck under 3.5 t down to 38.7 g for a 55 t articulated truck, against 53–299 g for diesel trucks. **Tank-to-wheel is zero**; all of it is well-to-tank. Heavy rigid trucks of 20–50 t take the nearest Table 13a row; no diesel value is used. Example: 1 t over 1,000 km in a small electric truck = 152.5 kWh × 0.907 = 138.3 kg CO₂e. Enter kWh from charging records for primary data, and your supplier's factor for renewable power, where the big gains are.",
   },
   {
     id: "courier", kind: "concept", title: "Courier and part-truckload (PTL)",
     keywords: ["courier", "ptl", "part truck", "express", "surface express", "ltl", "consolidated", "first mile", "last mile", "mid mile"],
-    body: "Express and PTL consignments move in three legs: **first mile** to the carrier's hub, **line haul** between hubs, and **last mile** to the customer, with two transshipments. TEMT models all five steps with its courier defaults for each leg.",
+    body: "Express and PTL consignments move in three legs: **first mile** from pickup to the carrier's origin hub, **line haul** between hubs, and **last mile** from the destination hub to delivery, with two transshipments. Enter pickup, origin hub, destination hub and delivery, and choose a vehicle for each leg; each distance is calculated from the places, or entered by hand when a hub is not on the map. TEMT models all five steps with its courier defaults for each leg.",
     actions: [{ label: "Courier calculator", href: "/app/calculate/?mode=courier" }],
   },
   {
@@ -144,7 +144,7 @@ export const ARTICLES: Article[] = [
   {
     id: "privacy", kind: "product", title: "Where is my data stored?",
     keywords: ["privacy", "data", "stored", "secure", "security", "confidential", "cloud", "server", "upload", "backup", "local", "account", "sign in", "sync"],
-    body: "Your workspace lives **privately in this browser** (IndexedDB). It is uploaded only if you **sign in**, which keeps a copy in your TEMT account (sent over HTTPS) and syncs it across devices, or if you run the server check. The Copilot runs in your browser. Without an account, use **Settings → Backup** to move a workspace file between devices.",
+    body: "As a **guest** you can try everything, but nothing is saved: it is gone when you close or reload the page. **Sign in or create a free account** (with your organisation's name and industry) to save shipments, settings and reports to your organisation's workspace in TEMT's cloud database, sent over HTTPS, with a copy in this browser for speed. Anything you saved as a guest during the visit moves into the account when you sign in. The Copilot runs in your browser.",
     actions: [{ label: "Account and sync", href: "/app/account/" }, { label: "Backup and restore", href: "/app/settings/#data" }],
   },
   {

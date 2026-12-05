@@ -3,18 +3,19 @@
 import { useSyncExternalStore } from "react";
 import type { ReportModel } from "./report-model";
 import type { ExportFormat } from "./exports/common";
-import { applyRemoteWorkspace, getState, hydrate, subscribe as subscribeWorkspace, workspaceSnapshot } from "./store";
+import { actions, applyRemoteWorkspace, closeAccountWorkspace, flushWorkspace, getState, hydrate, openAccountWorkspace, subscribe as subscribeWorkspace, takeGuestWork, workspaceSnapshot } from "./store";
 import type { ShipmentRecord } from "./records";
 
 /**
- * Optional TEMT account: sign-in, cloud copy of the workspace and report history.
+ * TEMT account: sign-in, the workspace in the cloud database and report history. Anyone can try TEMT as a guest,
+ * but only a signed-in user's work is saved (see `keeping` in the store).
  * Production builds always call /api on the site's own origin (the host proxies it to the API), which keeps the
  * session cookie first-party. Only `next dev` uses NEXT_PUBLIC_API_BASE_URL to reach the API on another port.
  */
 export const API_BASE = process.env.NODE_ENV === "development" ? (process.env.NEXT_PUBLIC_API_BASE_URL ?? "").replace(/\/$/, "") : "";
 const API = API_BASE;
 
-export interface User { id: string; email: string; name: string; organisation: string; jobTitle: string; createdAt: string }
+export interface User { id: string; email: string; name: string; organisation: string; industry: string; city: string; jobTitle: string; createdAt: string }
 export interface Storage { mode: "postgres" | "embedded-local" | "embedded-ephemeral"; persistent: boolean }
 export type SyncStatus = "idle" | "syncing" | "synced" | "conflict" | "offline" | "error";
 export interface Conflict { version: number; updatedAt?: string; device?: string; shipments?: number }
@@ -52,7 +53,7 @@ export async function api<T>(path: string, init: RequestInit & { json?: unknown 
       body: json !== undefined ? JSON.stringify(json) : rest.body,
     });
   } catch {
-    throw new ApiError(0, "offline", "TEMT's server could not be reached. Your workspace is still saved in this browser.");
+    throw new ApiError(0, "offline", "TEMT's server could not be reached. Check your connection and try again.");
   }
   const body = await response.json().catch(() => ({})) as { error?: { code: string; message: string } & Record<string, unknown> } & T;
   if (!response.ok) throw new ApiError(response.status, body.error?.code ?? "error", body.error?.message ?? "Something went wrong.", body.error ?? {});
@@ -191,22 +192,46 @@ export function retrySync() {
 
 // ─── Session ───────────────────────────────────────────────────────────────
 
+/** Open the user's workspace, bring in what they made as a guest during this visit, and sync with the account. */
+async function enterAccount(user: User) {
+  applyingRemote = true;
+  try { await openAccountWorkspace(user.id); } finally { applyingRemote = false; }
+  await reconcile();
+  const guestWork = takeGuestWork(user.id);
+  const known = new Set(getState().shipments.map((row) => row.id));
+  const carried = guestWork.rows.filter((row, index, rows) => !known.has(row.id) && rows.findIndex((other) => other.id === row.id) === index);
+  if (carried.length) actions.addShipments(carried, `${carried.length} shipment${carried.length === 1 ? "" : "s"} saved from before signing in`);
+  // Kept aside until the account copy holds them, so a reload in between brings them in at the next load.
+  await flushWorkspace();
+  guestWork.done();
+  // The organisation given at sign-up names the workspace until it is set in Settings.
+  const organisation = getState().settings.organisation;
+  if (!organisation.name && user.organisation) actions.updateSettings({ organisation: { ...organisation, name: user.organisation, industry: organisation.industry || user.industry || undefined } });
+}
+
 let loading: Promise<void> | undefined;
 let watching = false;
 export function loadAccount() {
   loading ??= (async () => {
-    // Compare against this browser's saved workspace, never a half-loaded one.
     await hydrate();
-    try {
-      const me = await api<{ user: User | null; storage: Storage }>("/auth/me");
-      setState({ status: me.user ? "signed-in" : "signed-out", user: me.user ?? undefined, storage: me.storage });
-      if (me.user) await reconcile();
-    } catch {
-      setState({ status: "unavailable" });
-    }
     if (!watching) {
       watching = true;
       subscribeWorkspace(() => { if (state.status === "signed-in" && !applyingRemote) schedulePush(); });
+    }
+    try {
+      const me = await api<{ user: User | null; storage: Storage }>("/auth/me");
+      if (me.user) {
+        setState({ status: "signed-in", user: me.user, storage: me.storage });
+        await enterAccount(me.user);
+      } else {
+        // Signed out elsewhere or the session expired: unsynced changes stay in this browser for the next sign-in.
+        await closeAccountWorkspace({ forget: false });
+        setState({ status: "signed-out", user: undefined, storage: me.storage });
+      }
+    } catch {
+      // Offline: a signed-in user keeps working on this browser's copy, which syncs when the server is back.
+      setState({ status: "unavailable" });
+      if (getState().keeping === "account") setSync({ status: "offline", message: undefined });
     }
   })();
   return loading;
@@ -215,10 +240,12 @@ export function loadAccount() {
 async function signedIn(user: User) {
   const me = await api<{ storage: Storage }>("/auth/me").catch(() => undefined);
   setState({ status: "signed-in", user, storage: me?.storage ?? state.storage, sync: { status: "idle", version: 0 } });
-  await reconcile();
+  await enterAccount(user);
 }
 
-export async function signUp(input: { name: string; email: string; password: string; organisation?: string; jobTitle?: string }) {
+export interface SignUpInput { name: string; email: string; password: string; organisation: string; industry: string; city?: string; jobTitle?: string }
+
+export async function signUp(input: SignUpInput) {
   const { user } = await api<{ user: User }>("/auth/signup", { method: "POST", json: input });
   await signedIn(user);
 }
@@ -228,13 +255,27 @@ export async function signIn(input: { email: string; password: string }) {
   await signedIn(user);
 }
 
-export async function signOut() {
+/** Send changes still waiting for the sync delay, so nothing is lost when the workspace leaves this browser. */
+async function flushSync() {
   clearTimeout(pushTimer);
-  await api("/auth/signout", { method: "POST" }).catch(() => undefined);
-  setState({ status: "signed-out", user: undefined, sync: { status: "idle", version: 0 } });
+  const user = state.user;
+  if (!user || state.status !== "signed-in" || state.sync.status === "conflict") return;
+  await pushing;
+  const meta = readMeta(user.id);
+  if (meta?.hash !== fingerprint(workspaceSnapshot())) await push(meta?.version ?? state.sync.version);
 }
 
-export async function updateProfile(patch: Partial<Pick<User, "name" | "organisation" | "jobTitle">>) {
+/** Sign out. The workspace stays in the account; this browser forgets it once every change has reached the account. */
+export async function signOut() {
+  await flushSync();
+  const synced = state.sync.status === "synced";
+  await api("/auth/signout", { method: "POST" }).catch(() => undefined);
+  await closeAccountWorkspace({ forget: synced });
+  setState({ status: "signed-out", user: undefined, sync: { status: "idle", version: 0 } });
+  return { synced };
+}
+
+export async function updateProfile(patch: Partial<Pick<User, "name" | "organisation" | "industry" | "city" | "jobTitle">>) {
   const { user } = await api<{ user: User }>("/account", { method: "PATCH", json: patch });
   setState({ user });
 }
@@ -245,6 +286,8 @@ export async function deleteAccount(password: string) {
   const userId = state.user?.id;
   await api("/account", { method: "DELETE", json: { password } });
   if (userId) writeMeta(userId, undefined);
+  clearTimeout(pushTimer);
+  await closeAccountWorkspace({ forget: true });
   setState({ status: "signed-out", user: undefined, sync: { status: "idle", version: 0 } });
 }
 

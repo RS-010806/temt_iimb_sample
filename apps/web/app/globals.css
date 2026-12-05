@@ -121,6 +121,13 @@
   .btn-icon { min-height: 36px; width: 36px; padding: 0; }
 
   /* Cards and surfaces */
+  /*
+   * An entrance animation keeps each card on its own layer, so a list opened inside one card (a place search, a
+   * menu) would slide under the next card. The card being used is lifted above its neighbours, below the header.
+   */
+  .animate-rise:focus-within, .animate-fade:focus-within, .card:focus-within, .panel:focus-within { position: relative; z-index: 20; }
+  /* Route maps: OpenStreetMap tiles in grey, so the coloured routes stand out. */
+  .temt-basemap { filter: grayscale(1) brightness(1.04) contrast(0.9); }
   .card { background: white; border: 1px solid var(--color-stone-200); border-radius: var(--radius-card); box-shadow: var(--shadow-card); }
   .card-pad { padding: 20px; }
   @media (min-width: 768px) { .card-pad { padding: 24px; } }

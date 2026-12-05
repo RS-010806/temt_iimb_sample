@@ -18,16 +18,25 @@ const FAILURE_WINDOW_MINUTES = 15;
 const MAX_EMAIL_FAILURES = 8;
 const MAX_IP_FAILURES = 40;
 
-interface UserRow { id: string; email: string; name: string; organisation: string; job_title: string; password_hash: string; created_at: Date | string }
+interface UserRow { id: string; email: string; name: string; organisation: string; job_title: string; industry: string; city: string; password_hash: string; created_at: Date | string }
 interface Authed { user: UserRow; sessionId: string }
 type AuthedRequest = Request & { auth?: Authed };
 
 const text = (max: number) => z.string().max(max * 4).transform(cleanText).pipe(z.string().max(max));
 const email = z.string().max(320).transform((value) => value.trim().toLowerCase()).pipe(z.email({ message: "Enter a valid email address." }).max(254));
 const password = z.string().min(10, "Use at least 10 characters.").max(200, "Use at most 200 characters.");
-const signupSchema = z.object({ name: text(120).pipe(z.string().min(1, "Enter your name.")), email, password, organisation: text(160).optional().default(""), jobTitle: text(80).optional().default("") });
+const signupSchema = z.object({
+  name: text(120).pipe(z.string().min(1, "Enter your name.")),
+  email,
+  password,
+  // Saved work belongs to an organisation: its name and industry are required when the account is created.
+  organisation: text(160).pipe(z.string().min(1, "Enter your organisation's name.")),
+  industry: text(80).pipe(z.string().min(1, "Choose your organisation's industry.")),
+  city: text(80).optional().default(""),
+  jobTitle: text(80).optional().default(""),
+});
 const signinSchema = z.object({ email, password: z.string().min(1).max(200) });
-const profileSchema = z.object({ name: text(120).pipe(z.string().min(1, "Enter your name.")).optional(), organisation: text(160).optional(), jobTitle: text(80).optional() });
+const profileSchema = z.object({ name: text(120).pipe(z.string().min(1, "Enter your name.")).optional(), organisation: text(160).optional(), industry: text(80).optional(), city: text(80).optional(), jobTitle: text(80).optional() });
 const passwordSchema = z.object({ current: z.string().min(1).max(200), next: password });
 const deleteSchema = z.object({ password: z.string().min(1).max(200) });
 const reportSchema = z.object({ title: text(160), period: text(60), format: z.enum(["pdf", "xlsx", "docx", "csv", "json", "powerbi"]), shipments: z.number().int().min(0).max(10_000_000), wtwKg: z.number().finite().min(0).max(1e13) });
@@ -44,7 +53,7 @@ const workspaceSchema = z.object({
 const stamp = (offsetMs = 0) => new Date(Date.now() + offsetMs).toISOString();
 const fail = (res: Response, status: number, code: string, message: string, extra?: Record<string, unknown>) => res.status(status).json({ error: { code, message, ...extra } });
 const iso = (value: Date | string | null | undefined) => (value instanceof Date ? value.toISOString() : value ?? null);
-const publicUser = (user: UserRow) => ({ id: user.id, email: user.email, name: user.name, organisation: user.organisation, jobTitle: user.job_title, createdAt: iso(user.created_at) });
+const publicUser = (user: UserRow) => ({ id: user.id, email: user.email, name: user.name, organisation: user.organisation, industry: user.industry ?? "", city: user.city ?? "", jobTitle: user.job_title, createdAt: iso(user.created_at) });
 const deviceOf = (req: Request) => {
   const agent = req.get("user-agent") ?? "";
   const browser = /Edg\//.test(agent) ? "Edge" : /Chrome\//.test(agent) ? "Chrome" : /Firefox\//.test(agent) ? "Firefox" : /Safari\//.test(agent) ? "Safari" : "Browser";
@@ -143,12 +152,12 @@ export function createPortal(getDb: () => Promise<Db>) {
   router.post("/auth/signup", authLimit, json, async (req, res) => {
     const parsed = signupSchema.safeParse(req.body);
     if (!parsed.success) return fail(res, 400, "invalid_request", parsed.error.issues[0]?.message ?? "Check the form and try again.");
-    const { name, email: address, password: secret, organisation, jobTitle } = parsed.data;
+    const { name, email: address, password: secret, organisation, industry, city, jobTitle } = parsed.data;
     const hash = await hashPassword(secret);
     const id = randomUUID();
     const inserted = await db.query<UserRow>(
-      `INSERT INTO temt_users (id, email, email_key, name, organisation, job_title, password_hash, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)
-       ON CONFLICT (email_key) DO NOTHING RETURNING *`, [id, address, address, name, organisation, jobTitle, hash, stamp()]);
+      `INSERT INTO temt_users (id, email, email_key, name, organisation, industry, city, job_title, password_hash, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)
+       ON CONFLICT (email_key) DO NOTHING RETURNING *`, [id, address, address, name, organisation, industry, city, jobTitle, hash, stamp()]);
     const user = inserted[0];
     if (!user) return fail(res, 409, "email_taken", "An account with this email already exists. Sign in instead.");
     await startSession(req, res, user.id);
@@ -181,10 +190,11 @@ export function createPortal(getDb: () => Promise<Db>) {
   router.patch("/account", requireUser, json, async (req: AuthedRequest, res) => {
     const parsed = profileSchema.safeParse(req.body);
     if (!parsed.success) return fail(res, 400, "invalid_request", parsed.error.issues[0]?.message ?? "Check the form and try again.");
-    const { name, organisation, jobTitle } = parsed.data;
+    const { name, organisation, industry, city, jobTitle } = parsed.data;
     const user = (await db.query<UserRow>(
-      `UPDATE temt_users SET name = COALESCE($2, name), organisation = COALESCE($3, organisation), job_title = COALESCE($4, job_title), updated_at = $5
-       WHERE id = $1 RETURNING *`, [req.auth!.user.id, name ?? null, organisation ?? null, jobTitle ?? null, stamp()]))[0]!;
+      `UPDATE temt_users SET name = COALESCE($2, name), organisation = COALESCE($3, organisation), job_title = COALESCE($4, job_title),
+       industry = COALESCE($5, industry), city = COALESCE($6, city), updated_at = $7
+       WHERE id = $1 RETURNING *`, [req.auth!.user.id, name ?? null, organisation ?? null, jobTitle ?? null, industry ?? null, city ?? null, stamp()]))[0]!;
     await log(user.id, "profile_updated");
     res.json({ user: publicUser(user) });
   });

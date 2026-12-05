@@ -54,6 +54,8 @@ SEARCH_NAMES = {
     "FD": ["Ayodhya Cantt"], "HWH": ["Kolkata Howrah"], "NDLS": ["Delhi New Delhi"],
     # The station in Shuklaganj (Unnao), across the Ganga from Kanpur, is listed by FOIS as Kanpur Bridge Left Bank.
     "CPB": ["Shuklaganj"],
+    # Krishnapatnam (KAPT) is the railhead of Krishnapatnam Port, Nellore; people search for it by the port's name.
+    "KAPT": ["Krishnapatnam Port", "Krishna Patnam", "Krishna Patnam Port"],
 }
 
 # Published route distances (km) used to check the network: Indian Railways timetable distances.

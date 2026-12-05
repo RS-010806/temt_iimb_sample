@@ -9,6 +9,7 @@ import { DIRECTION_LABELS, type Direction } from "@/lib/records";
 import { actions, useSettings, useStore } from "@/lib/store";
 import { downloadBlob } from "@/lib/exports/common";
 import { Field, NumberInput, PageHeader, Segmented, Select, Toggle, cx, useToast } from "../../ui";
+import { saveOrAsk } from "../guest";
 
 const TEMPLATE_ICON: Record<TemplateId, typeof Truck> = { road: Truck, courier: Package, rail: TrainFront, air: Plane, sea: Ship, iww: Waves, temt: GitBranch };
 
@@ -47,7 +48,7 @@ export function ImportView() {
   const matchOf = (row: ImportRow) => (row.record && row.summary.refInFile ? saved.get(row.summary.ref.trim().toLowerCase()) : undefined);
   const matches = importable.filter((row) => matchOf(row)).length;
 
-  const commit = () => {
+  const commit = () => saveOrAsk(() => {
     let updated = 0;
     const added = [];
     for (const row of importable) {
@@ -57,7 +58,7 @@ export function ImportView() {
     if (added.length) actions.addShipments(added, `${added.length} shipments from ${file?.name}`);
     setDone(importable.length);
     toast({ tone: "ok", message: `Imported ${fmt(added.length)} new ${added.length === 1 ? "shipment" : "shipments"}${updated ? ` and updated ${fmt(updated)} with ${updated === 1 ? "a matching reference" : "matching references"}` : ""} (${emissionsText(total)}).` });
-  };
+  }, `these ${fmt(importable.length)} shipments`);
 
   const errorReport = async () => {
     const Papa = (await import("papaparse")).default;

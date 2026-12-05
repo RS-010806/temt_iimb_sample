@@ -229,17 +229,24 @@ describe("container trade lane from the route", () => {
   });
 });
 
-describe("electric trucks without a GLEC v3.3 Indian value", () => {
-  it("keeps GLEC's electricity-to-diesel ratio and applies it to TEMT's Indian diesel use", () => {
-    const heavy = ROAD_FACTORS.temt["gvw-30-50"]!.diesel!;
-    const expected = (0.16 / 0.037) * ((heavy.wtt + heavy.ttw) / FUELS.diesel.wtw);
-    expect(EV_ENERGY_PROXY_KWH_PER_TKM["gvw-30-50"]).toBeCloseTo(expected, 3);
-    // On the Indian grid a heavy electric truck should not be far above diesel per tonne-km.
-    expect(EV_ENERGY_PROXY_KWH_PER_TKM["gvw-30-50"]! * INDIA_GRID_KG_PER_KWH).toBeLessThan(heavy.wtt + heavy.ttw);
-    expect(INDIA_ELECTRIC_TRUCKS["gvw-30-50"]).toBeUndefined();
-    const heavyEv = calculateLeg({ mode: "road", fuel: "electric", tonnes: 30, distanceKm: 100, vehicleClass: "gvw-30-50" });
-    expect(heavyEv.warnings[0]).toMatch(/no Indian electric value/);
-    // Every GLEC v3.3 class reproduces its published intensity at the Indian grid factor.
-    for (const [id, truck] of Object.entries(INDIA_ELECTRIC_TRUCKS)) expect(EV_ENERGY_PROXY_KWH_PER_TKM[id as keyof typeof INDIA_ELECTRIC_TRUCKS]! * INDIA_GRID_KG_PER_KWH * 1000).toBeCloseTo(truck!.wtwG, 0);
+describe("electric trucks on GLEC v3.3 Table 13a", () => {
+  it("uses only published Table 13a rows, with tank-to-wheel zero and no diesel values", () => {
+    // Heavy rigid classes take the nearest published row; nothing is derived from diesel.
+    expect(INDIA_ELECTRIC_TRUCKS["gvw-20-30"]).toMatchObject({ row: "Rigid truck 18.5 t GVW", wtwG: 77.1, nearest: true });
+    expect(INDIA_ELECTRIC_TRUCKS["gvw-30-50"]).toMatchObject({ row: "Articulated truck 55 t GVW", wtwG: 38.7, nearest: true });
+    for (const item of ROAD_CLASSES) expect(INDIA_ELECTRIC_TRUCKS[item.id]).toBeDefined();
+    // Every class reproduces its published intensity exactly at the Indian grid factor.
+    for (const [id, truck] of Object.entries(INDIA_ELECTRIC_TRUCKS)) expect(EV_ENERGY_PROXY_KWH_PER_TKM[id as keyof typeof INDIA_ELECTRIC_TRUCKS]! * INDIA_GRID_KG_PER_KWH * 1000).toBeCloseTo(truck!.wtwG, 6);
+  });
+
+  it("gives the mentor's 1,000 t-km check: 138.3 kg, all well-to-tank", () => {
+    const leg = calculateLeg({ mode: "road", fuel: "electric", method: "energy", tonnes: 1, distanceKm: 1000, vehicleClass: "gvw-3.5" });
+    expect(leg.ttwKg).toBe(0);
+    expect(leg.wttKg).toBeCloseTo(138.3, 6);
+    expect(leg.factor).toMatchObject({ wtt: 0.907, ttw: 0, unit: "kg CO₂e/kWh", source: "glec-3.3" });
+    expect(leg.trace.join(" ")).toMatch(/0\.132 kWh\/t-km at the vehicle/);
+    expect(leg.trace.join(" ")).toMatch(/Tank-to-wheel: 0 kg/);
+    // 1,000 t-km × 0.132 kWh × 1.10 charging loss × 1.05 distance × 0.907 kg/kWh.
+    expect(1000 * 0.132 * 1.1 * 1.05 * 0.907).toBeCloseTo(leg.wttKg, 0);
   });
 });

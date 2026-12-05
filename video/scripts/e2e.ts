@@ -5,6 +5,7 @@
  *
  *   BASE=http://localhost:3000 npx tsx scripts/e2e.ts
  */
+import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
@@ -52,6 +53,29 @@ async function choosePlace(page: Page, locator: ReturnType<Page["locator"]>, tex
   await page.locator('[role="listbox"] [role="option"]').first().waitFor({ timeout: 8000 });
   await page.waitForTimeout(250);
   await locator.press("Enter");
+}
+
+/** Throwaway test accounts: a random password, and every account is deleted again at the end of its section. */
+const testAccount = (tag: string) => ({ email: `e2e-${tag}-${Date.now()}@example.com`, password: `e2e ${randomBytes(9).toString("base64url")}` });
+
+async function signUpForm(page: Page, account: { email: string; password: string }, details: { name: string; organisation: string; industry: string; city?: string }) {
+  await page.getByRole("heading", { name: "Create your TEMT account" }).waitFor();
+  await page.getByLabel("Your name").fill(details.name);
+  await page.getByLabel("Organisation").fill(details.organisation);
+  await page.getByLabel("Industry").selectOption(details.industry);
+  if (details.city) await page.getByLabel("City").fill(details.city);
+  await page.getByLabel("Work email").fill(account.email);
+  await page.getByLabel("Password", { exact: true }).fill(account.password);
+  await page.locator('form button[type="submit"]').click();
+}
+
+async function deleteAccount(page: Page, password: string) {
+  await page.goto(`${BASE}/app/account/`, { waitUntil: "networkidle" });
+  await page.getByRole("button", { name: "Delete account" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "Delete your TEMT account?" });
+  await dialog.getByLabel("Confirm with your password").fill(password);
+  await dialog.getByRole("button", { name: "Delete permanently" }).click();
+  await page.getByRole("heading", { name: "You are not signed in" }).waitFor({ timeout: 15000 });
 }
 
 async function download(page: Page, action: () => Promise<void>): Promise<Download> {
@@ -122,7 +146,7 @@ async function landing(browser: Browser) {
   });
   await step(page, "FAQ and full-page render", async () => {
     await page.getByRole("button", { name: /Where is my data stored/ }).click();
-    await page.getByText(/IndexedDB/).first().waitFor();
+    await page.getByText(/TEMT's cloud database/).first().waitFor();
     await page.evaluate(() => window.scrollTo(0, 0));
     for (let y = 0; y < 14000; y += 700) { await page.evaluate((top) => window.scrollTo(0, top), y); await page.waitForTimeout(120); }
     await shot(page, "landing-full", true);
@@ -138,6 +162,22 @@ async function workspace(browser: Browser) {
   const page = await context.newPage();
   watch(page, "app");
   const toast = async (pattern: RegExp) => { await page.getByText(pattern).first().waitFor({ timeout: 15000 }); };
+  const account = testAccount("workspace");
+
+  // Only a signed-in user's work is saved, so the workspace checks run in a new account (deleted at the end).
+  await step(page, "Create an account: organisation details are required", async () => {
+    await page.goto(`${BASE}/signin/?mode=signup&next=/app/`, { waitUntil: "networkidle" });
+    await page.getByRole("heading", { name: "Create your TEMT account" }).waitFor();
+    await page.getByLabel("Your name").fill("E2E Analyst");
+    await page.getByLabel("Work email").fill(account.email);
+    await page.getByLabel("Password", { exact: true }).fill(account.password);
+    await page.locator('form button[type="submit"]').click();
+    await page.getByText("Enter your organisation's name.").waitFor();
+    await shot(page, "sign-up-needs-organisation");
+    await signUpForm(page, account, { name: "E2E Analyst", organisation: "Sample FMCG Ltd", industry: "Consumer goods (FMCG)", city: "Mumbai" });
+    await page.waitForURL((url) => url.pathname === "/app/", { timeout: 20000 });
+    return account.email;
+  });
 
   await step(page, "First visit shows onboarding; sample workspace loads", async () => {
     await page.goto(`${BASE}/app/`, { waitUntil: "networkidle" });
@@ -282,10 +322,12 @@ async function workspace(browser: Browser) {
     await page.waitForTimeout(300);
     const diesel = await headline();
     await page.getByRole("group", { name: "Fuel" }).getByRole("button", { name: "Electric" }).click();
-    await page.getByText(/adjusted to Indian truck loading/).first().waitFor();
+    // Only electricity counts: GLEC v3.3 Table 13a energy × 0.907, with nothing burned on board.
+    await page.getByText(/Electric truck: GLEC v3\.3 Table 13a/).first().waitFor();
+    await page.getByText("no fuel burned on board").first().waitFor();
     const electric = await headline();
     if (electric >= diesel) throw new Error(`Electric ${electric} kg not below diesel ${diesel} kg`);
-    return `diesel ${diesel}, electric ${electric}`;
+    return `diesel ${diesel}, electric ${electric}, tank-to-wheel 0`;
   });
   await step(page, "Calculator: fuel-based asks only for the fuel, with electricity in kWh", async () => {
     await page.getByRole("radio", { name: /Fuel-based/ }).click();
@@ -559,6 +601,7 @@ async function workspace(browser: Browser) {
     await shot(page, "copilot-plan");
     return `${excelInfo}; ${pdfInfo}`;
   });
+  await step(page, "Delete the workspace test account", async () => { await deleteAccount(page, account.password); });
   await context.close();
 }
 
@@ -585,8 +628,7 @@ async function mobile(browser: Browser) {
 }
 
 async function accounts(browser: Browser) {
-  const email = `e2e-${Date.now()}@example.com`;
-  const password = "freight emissions 2026";
+  const { email, password } = testAccount("accounts");
   const deviceA = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
   const deviceB = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const a = await deviceA.newPage();
@@ -595,28 +637,35 @@ async function accounts(browser: Browser) {
   watch(b, "account-b");
   const shipmentsCount = async (page: Page) => Number((await page.locator('a[href="/app/shipments/"] .num').first().innerText().catch(() => "0")).replace(/\D/g, "") || 0);
   const dismissOnboarding = async (page: Page) => { const dialog = page.getByRole("dialog", { name: "Welcome to TEMT" }); if (await dialog.isVisible().catch(() => false)) await dialog.getByRole("button", { name: "Close dialog" }).click(); };
+  const calculate = async (page: Page, ref: string) => {
+    await page.goto(`${BASE}/app/calculate/`, { waitUntil: "networkidle" });
+    await dismissOnboarding(page);
+    await choosePlace(page, page.locator("#origin"), "Pune");
+    await choosePlace(page, page.locator("#destination"), "Chennai");
+    await page.locator("#tonnes").fill("9");
+    await page.locator("#reference").fill(ref);
+    await page.getByText("Well-to-wheel emissions").waitFor();
+    await page.getByRole("button", { name: "Save to shipments" }).click();
+  };
 
-  await step(a, "Account: create an account; the sample workspace syncs and matches the server", async () => {
+  await step(a, "Account: a guest's saved work moves into the account they create", async () => {
     await a.goto(`${BASE}/app/`, { waitUntil: "networkidle" });
-    await a.getByRole("dialog").getByRole("button", { name: "Automotive" }).click();
-    await a.getByText("Total emissions, well-to-wheel").waitFor();
-    await a.getByRole("link", { name: "Sign in" }).click();
-    await a.waitForURL(/\/signin\/\?next=/);
-    await a.getByRole("heading", { name: "Sign in to TEMT" }).waitFor();
-    await shot(a, "account-sign-in");
-    await a.getByRole("group", { name: "Account" }).getByRole("button", { name: "Create account" }).click();
-    await a.getByRole("heading", { name: "Create your TEMT account" }).waitFor();
-    await a.getByLabel("Your name").fill("Asha Rao");
-    await a.getByLabel("Organisation").fill("Sample Automotive Ltd");
-    await a.getByLabel("Work email").fill(email);
-    await a.getByLabel("Password", { exact: true }).fill(password);
-    await a.locator('form button[type="submit"]').click();
-    await a.waitForURL(/\/app\/$/);
+    await dismissOnboarding(a);
+    await a.getByText(/^Guest mode\./).first().waitFor();
+    await calculate(a, "LR-GUEST-01");
+    const prompt = a.getByRole("dialog", { name: /Sign in to save/ });
+    await prompt.waitFor();
+    await shot(a, "account-save-prompt");
+    await prompt.getByRole("button", { name: "Create free account" }).click();
+    await signUpForm(a, { email, password }, { name: "Asha Rao", organisation: "Sample Automotive Ltd", industry: "Automotive and auto components", city: "Chennai" });
+    await a.waitForURL((url) => url.pathname === "/app/calculate/", { timeout: 20000 });
     await a.goto(`${BASE}/app/account/`, { waitUntil: "networkidle" });
     await a.getByRole("heading", { name: "Asha Rao" }).waitFor();
     await a.getByText("Matches this browser").waitFor({ timeout: 20000 });
     await shot(a, "account-signed-in", true);
-    return `${await shipmentsCount(a)} shipments synced`;
+    const count = await shipmentsCount(a);
+    if (count !== 1) throw new Error(`Expected the guest's shipment in the account, found ${count}`);
+    return "guest shipment saved to the new account";
   });
 
   await step(a, "Account: exported reports are recorded in the report history", async () => {
@@ -644,35 +693,36 @@ async function accounts(browser: Browser) {
     return `${countB} shipments on the second device`;
   });
 
-  await step(a, "Account: edits sync; a conflicting edit asks which copy to keep", async () => {
-    // Device A signs out and edits offline; device B deletes a shipment and syncs.
+  await step(a, "Account: signing out clears this browser; guest work joins the account at the next sign-in", async () => {
     await a.getByRole("button", { name: "Sign out" }).first().click();
     await a.getByRole("dialog").getByRole("button", { name: "Sign out" }).click();
     await a.getByRole("heading", { name: "You are not signed in" }).waitFor();
+    await a.goto(`${BASE}/app/shipments/`, { waitUntil: "networkidle" });
+    await dismissOnboarding(a);
+    if (await shipmentsCount(a)) throw new Error("The account's shipments are still shown after signing out");
+    // Device B deletes the account's shipment and syncs.
     await b.goto(`${BASE}/app/shipments/`, { waitUntil: "networkidle" });
     await b.getByLabel("Financial year").selectOption("all");
     await b.locator("tbody tr").first().click();
     await b.getByRole("button", { name: "Delete" }).click();
     await b.getByRole("button", { name: /^Account: .*Synced/ }).waitFor({ timeout: 15000 });
     await b.waitForTimeout(500);
-    await a.goto(`${BASE}/app/calculate/`, { waitUntil: "networkidle" });
-    await choosePlace(a, a.locator("#origin"), "Pune");
-    await choosePlace(a, a.locator("#destination"), "Chennai");
-    await a.locator("#tonnes").fill("9");
-    await a.locator("#reference").fill("LR-SYNC-09");
-    await a.getByText("Well-to-wheel emissions").waitFor();
-    await a.getByRole("button", { name: "Save to shipments" }).click();
-    await a.getByText(/^Saved /).first().waitFor({ timeout: 10000 });
-    // Navigate immediately: the save must survive a reload that starts within the batching delay.
-    await a.goto(`${BASE}/signin/?next=/app/account/`, { waitUntil: "networkidle" });
+    // Device A, now a guest, saves a shipment and signs in from the prompt.
+    await calculate(a, "LR-SYNC-09");
+    const prompt = a.getByRole("dialog", { name: /Sign in to save/ });
+    await prompt.getByRole("button", { name: "Sign in" }).click();
+    await a.getByRole("heading", { name: "Sign in to TEMT" }).waitFor();
     await a.getByLabel("Work email").fill(email);
     await a.getByLabel("Password", { exact: true }).fill(password);
     await a.locator('form button[type="submit"]').click();
-    await a.getByRole("dialog", { name: "Your account has a different copy of this workspace" }).waitFor({ timeout: 20000 });
-    await shot(a, "account-conflict");
-    await a.getByRole("button", { name: /Combine both/ }).click();
+    await a.waitForURL((url) => url.pathname === "/app/calculate/", { timeout: 20000 });
+    await a.goto(`${BASE}/app/account/`, { waitUntil: "networkidle" });
     await a.getByText("Matches this browser").waitFor({ timeout: 20000 });
-    return `merged to ${await shipmentsCount(a)} shipments`;
+    await a.goto(`${BASE}/app/shipments/`, { waitUntil: "networkidle" });
+    await a.getByLabel("Financial year").selectOption("all");
+    await a.getByText("LR-SYNC-09").first().waitFor();
+    if (await a.getByText("LR-GUEST-01").count()) throw new Error("The shipment deleted on device B came back");
+    return `${await shipmentsCount(a)} shipment after signing in again`;
   });
 
   await step(b, "Account: sessions list, sign out other devices, change password", async () => {
@@ -680,9 +730,16 @@ async function accounts(browser: Browser) {
     await b.getByText("This browser").first().waitFor();
     await b.getByRole("button", { name: "Sign out other sessions" }).click();
     await b.getByText(/Signed out \d+ other session/).waitFor();
-    await a.reload({ waitUntil: "networkidle" });
+    await a.goto(`${BASE}/app/account/`, { waitUntil: "networkidle" });
     await a.getByRole("heading", { name: "You are not signed in" }).waitFor({ timeout: 15000 });
     await shot(b, "account-security", true);
+  });
+
+  await step(b, "Account: delete the account; nothing stays in the browser", async () => {
+    await deleteAccount(b, password);
+    await b.goto(`${BASE}/app/shipments/`, { waitUntil: "networkidle" });
+    await dismissOnboarding(b);
+    if (await shipmentsCount(b)) throw new Error("Shipments remain after deleting the account");
   });
 
   await deviceA.close();
