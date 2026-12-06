@@ -38,7 +38,7 @@ export function TryIt() {
   return (
     <section id="try" className="bg-paper py-20 md:py-24">
       <div className="container-page grid items-center gap-12 lg:grid-cols-[0.9fr_1.1fr]">
-        <SectionHeading eyebrow="Try it" title="Compare modes for any lane in seconds." body="Pick two cities and a load. TEMT estimates the distance and compares road, rail with drayage and air with the same engine as the full product." />
+        <SectionHeading eyebrow="Try it" title="Compare modes for any lane in seconds." body="Pick two cities and a load. TEMT measures the distance and compares road, rail with drayage and air with the same engine as the full product." />
         <div className="rounded-2xl border border-stone-200 bg-white p-6 shadow-[var(--shadow-float)]">
           <div className="grid grid-cols-[1fr_1fr_96px] gap-2.5">
             <label className="grid gap-1"><span className="text-[12px] font-semibold text-grey-600">From</span><select aria-label="From" className={select} value={from} onChange={(event) => setFrom(event.target.value as CityId)}>{CITIES.map((city) => <option key={city.id} value={city.id}>{city.name}</option>)}</select></label>
@@ -56,7 +56,7 @@ export function TryIt() {
                   </div>
                 );
               })}
-              <p className="mt-1 rounded-lg bg-maroon-50 px-3 py-2 text-[13.5px] text-maroon-900">Rail cuts this shipment's footprint by <strong>{pct(saving, 0)}</strong> over about {fmt(result.km, 0)} km of road.</p>
+              <p className="mt-1 rounded-lg bg-maroon-50 px-3 py-2 text-[13.5px] text-maroon-900">Rail cuts this shipment's footprint by <strong>{pct(saving, 0)}</strong> over {fmt(result.km, 0)} km of road.</p>
               <Link prefetch={false} href={`/app/compare/?from=${CITIES.find((city) => city.id === from)!.name}&to=${CITIES.find((city) => city.id === to)!.name}&t=${tonnes}`} className="btn btn-primary w-full">Open the full comparison <ArrowRight size={16} aria-hidden="true" /></Link>
             </div>
           ) : <p className="mt-6 text-sm text-grey-600">Pick two different cities.</p>}

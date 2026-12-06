@@ -332,7 +332,7 @@ function CourierLeg({ title, vehicle, onVehicle, auto, source, onSource, manual,
       <div className="grid items-start gap-3 sm:grid-cols-2">
         <Field label="Vehicle"><Select ariaLabel={`${title} vehicle`} value={vehicle} onChange={onVehicle} options={ROAD_CLASSES.map((item) => ({ value: item.id, label: `${item.label} (${item.gvw})` }))} /></Field>
         {calculated
-          ? <Field label="Distance"><p className="flex min-h-[42px] items-center gap-2 text-[14px]"><span className="num font-bold">{fmt(auto, 0)} km</span><span className="text-[12.5px] text-grey-500">road distance, estimated</span></p></Field>
+          ? <Field label="Distance"><p className="flex min-h-[42px] items-center gap-2 text-[14px]"><span className="num font-bold">{fmt(auto, 0)} km</span><span className="text-[12.5px] text-grey-500">road distance, calculated</span></p></Field>
           : <Field label="Distance" hint={auto === undefined ? missing : undefined}><NumberInput ariaLabel={`${title} distance in km`} value={manual} suffix="km" onChange={onManual} placeholder="e.g. 25" /></Field>}
       </div>
     </li>

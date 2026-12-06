@@ -108,7 +108,7 @@ function ProductWalkthrough() {
                 </div>
               ))}
             </div>
-            <p className="mt-3 flex items-center gap-2 text-[12.5px] text-grey-600"><Check size={14} className="text-ok" aria-hidden="true" /> Distance found automatically: about {fmt(data.roadKm, 0)} km by road</p>
+            <p className="mt-3 flex items-center gap-2 text-[12.5px] text-grey-600"><Check size={14} className="text-ok" aria-hidden="true" /> Distance found automatically: {fmt(data.roadKm, 0)} km by road</p>
             <p className="mt-1.5 hidden items-center gap-2 text-[12.5px] text-grey-600 sm:flex"><Check size={14} className="text-ok" aria-hidden="true" /> Cities, 6-digit PIN codes, ports and airports</p>
             <div className="absolute inset-x-0 bottom-0">
               <div className={cx("relative flex h-11 items-center justify-center gap-2 rounded-lg bg-maroon-700 text-[14px] font-semibold text-white", stage === 0 && !reduced && "hero-press")} style={{ animationDuration: `${STAGE_MS}ms` }}>

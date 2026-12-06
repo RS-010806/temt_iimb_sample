@@ -141,7 +141,7 @@ export function CompareView() {
             })}
           </div>
           {busy && <p className="flex items-center gap-2 text-sm text-grey-600"><Loader2 size={15} className="animate-spin" aria-hidden="true" /> Updating…</p>}
-          <p className="text-xs text-grey-500">Distances are estimates from TEMT's location data and sea-lane network. Emissions only: check capacity, transit time, service and cost before switching modes.</p>
+          <p className="text-xs text-grey-500">Distances come from TEMT's road and rail networks of India and its sea-lane network. Emissions only: check capacity, transit time, service and cost before switching modes.</p>
         </div>
       )}
     </div>

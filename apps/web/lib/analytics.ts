@@ -255,7 +255,7 @@ export function opportunities(rows: ComputedShipment[], factorSet: FactorSetId):
   if (sizeCount) found.push({ id: "right-size", lever: "right-size", savingKg: sizeSaving, affected: sizeCount, title: "Consolidate long hauls into larger trucks",
     body: `${sizeCount} long-haul legs use trucks of 12 t GVW or less. Consolidating loads into a 12–20 t truck lowers emissions per tonne-kilometre.` });
   if (total > 0 && defaultKg / total > 0.5) found.push({ id: "data", lever: "data", savingKg: 0, affected: 0, title: "Replace default factors with primary data",
-    body: `${Math.round((defaultKg / total) * 100)}% of emissions use default factors. Ask your top carriers for fuel or energy records; ISO 14083 prefers primary data and it usually shows the effect of your own improvements.` });
+    body: `${Math.round((defaultKg / total) * 100)}% of emissions use default factors. Ask your top carriers for fuel or energy records; ISO 14083 prefers primary data, and it shows the effect of your own improvements.` });
   return found.sort((a, b) => b.savingKg - a.savingKg);
 }
 

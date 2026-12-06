@@ -15,10 +15,10 @@ import { cx } from "../ui";
  */
 export const DISTANCE_LABELS: Record<DistanceMethod, string> = {
   user: "Actual distance, entered by the user",
-  "road-estimate": "Shortest feasible road distance, estimated from the locations",
-  "rail-estimate": "Shortest feasible rail distance, estimated from the locations",
+  "road-estimate": "Shortest feasible road distance, from TEMT's measured road network of India",
+  "rail-estimate": "Shortest feasible rail distance: the straight line between the places plus 15%",
   "rail-network": "Shortest route on the Indian Railways network, station to station",
-  "iww-estimate": "Shortest feasible waterway distance, estimated from the locations",
+  "iww-estimate": "Shortest feasible waterway distance: the straight line between the places plus 30%",
   "iww-network": "Distance along the National Waterway, terminal to terminal",
   "great-circle": "Great-circle distance between the airports",
   "air-gcd-95": "Great-circle distance between the airports",

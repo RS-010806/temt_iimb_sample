@@ -3,8 +3,9 @@ import { greatCircleKm } from "@temt/calculator";
 /**
  * Cargo terminals on India's main National Waterways. Each waterway is an ordered line of points along the river
  * or canal (terminals plus river waypoints); distances along it are scaled so the whole waterway equals the length
- * the Inland Waterways Authority of India (IWAI) publishes for it. A distance between two terminals on the same
- * waterway is the difference of their positions (chainage) along it.
+ * the Inland Waterways Authority of India (IWAI) publishes for it, and on NW-1 so that IWAI's published distances
+ * from Haldia hold exactly. A distance between two terminals on the same waterway is the difference of their
+ * positions (chainage) along it.
  */
 export interface Waterway { id: string; name: string; officialKm: number }
 export interface WaterwayTerminal {
@@ -21,8 +22,15 @@ export interface WaterwayTerminal {
 
 type Point = [name: string, lat: number, lon: number, terminal?: { state: string; aliases?: string[] }];
 
-const WATERWAYS: (Waterway & { points: Point[] })[] = [
-  { id: "NW-1", name: "Ganga–Bhagirathi–Hooghly", officialKm: 1620, points: [
+/**
+ * IWAI's published distances along NW-1 from Haldia: its four development stretches (Haldia–Farakka 560 km,
+ * Farakka–Barh 400 km, Barh–Ghazipur 290 km, Ghazipur–Prayagraj 370 km) and Haldia–Varanasi, 1,390 km (Jal Marg
+ * Vikas Project). Points between them are placed by their distance along the river.
+ */
+const NW1_CHAINAGE: Record<string, number> = { Haldia: 0, Farakka: 560, Barh: 960, Ghazipur: 1250, "Varanasi (Ramnagar)": 1390, Prayagraj: 1620 };
+
+const WATERWAYS: (Waterway & { points: Point[]; chainage?: Record<string, number> })[] = [
+  { id: "NW-1", name: "Ganga–Bhagirathi–Hooghly", officialKm: 1620, chainage: NW1_CHAINAGE, points: [
     ["Haldia", 22.03, 88.06, { state: "WB" }],
     ["Kolkata (Garden Reach)", 22.545, 88.3, { state: "WB", aliases: ["Kolkata", "Calcutta", "Garden Reach", "GR Jetty"] }],
     ["Bandel", 22.92, 88.39], ["Kalna", 23.22, 88.37], ["Nabadwip", 23.41, 88.37], ["Katwa", 23.65, 88.13], ["Berhampore", 24.1, 88.26], ["Jangipur", 24.47, 88.08],
@@ -85,9 +93,16 @@ export const TERMINALS: WaterwayTerminal[] = WATERWAYS.flatMap((waterway) => {
     if (i > 0) along += greatCircleKm({ lat: waterway.points[i - 1]![1], lon: waterway.points[i - 1]![2] }, { lat: point[1], lon: point[2] });
     return { point, along };
   });
-  const scale = waterway.officialKm / along;
+  // Fixed points: the waterway's ends (0 and its official length), plus any published chainage along it.
+  const fixed = raw.filter(({ point: [name] }, i) => i === 0 || i === raw.length - 1 || waterway.chainage?.[name] !== undefined)
+    .map(({ point: [name], along: km }, i, list) => ({ km, chainage: waterway.chainage?.[name] ?? (i === 0 ? 0 : i === list.length - 1 ? waterway.officialKm : 0) }));
+  const chainageAt = (km: number) => {
+    const next = Math.max(1, fixed.findIndex((point) => point.km >= km));
+    const a = fixed[next - 1]!, b = fixed[next]!;
+    return a.chainage + ((km - a.km) / (b.km - a.km)) * (b.chainage - a.chainage);
+  };
   return raw.flatMap(({ point: [name, lat, lon, terminal], along: km }) => terminal
-    ? [{ id: `${waterway.id}:${name}`, name, waterway: waterway.id, lat, lon, state: terminal.state, aliases: terminal.aliases ?? [], chainageKm: Math.round(km * scale) }]
+    ? [{ id: `${waterway.id}:${name}`, name, waterway: waterway.id, lat, lon, state: terminal.state, aliases: terminal.aliases ?? [], chainageKm: Math.round(chainageAt(km)) }]
     : []);
 });
 

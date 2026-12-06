@@ -4,7 +4,7 @@ import { KM_PER_NAUTICAL_MILE, PORTS, greatCircleKm, seaApproach, seaRoute, seaR
  * Worldwide ports and sea routes, for voyages beyond TEMT's curated Indian coastal network (for example Houston to
  * Chennai). The data loads only when a sea voyage needs it:
  *
- * - /data/sea/ports.json: about 1,600 seaports outside India, keyed by UN/LOCODE (marchah/sea-ports, from UN/LOCODE);
+ * - /data/sea/ports.json: 1,568 seaports outside India, keyed by UN/LOCODE (marchah/sea-ports, from UN/LOCODE);
  * - /data/sea/network.json: the global sea-lane network, Eurostat searoute marnet_plus_100km (built from Oak Ridge
  *   National Laboratory's Global Shipping Lane Network), which includes the Suez and Panama canals and main straits.
  *
@@ -12,10 +12,10 @@ import { KM_PER_NAUTICAL_MILE, PORTS, greatCircleKm, seaApproach, seaRoute, seaR
  * any other port uses the global network, joined to Indian ports at their own offshore approach points.
  */
 
-export interface WorldPort extends LatLon { code: string; name: string; country: string; countryName: string }
-type PortRow = [code: string, name: string, country: string, countryName: string, lat: number, lon: number];
+export interface WorldPort extends LatLon { code: string; name: string; country: string; countryName: string; entries?: [node: number, km: number][] }
+type PortRow = [code: string, name: string, country: string, countryName: string, lat: number, lon: number, entries?: [number, number][]];
 
-interface SeaNetwork { points: LatLon[]; offsets: Int32Array; targets: Int32Array; km: Float32Array }
+interface SeaNetwork { points: LatLon[]; offsets: Int32Array; targets: Int32Array; km: Float32Array; entries: Record<string, [number, number][]> }
 
 const cache: { ports?: Promise<WorldPort[]>; network?: Promise<SeaNetwork> } = {};
 
@@ -26,10 +26,10 @@ async function getJson<T>(path: string): Promise<T> {
 }
 
 export const loadWorldPorts = () => (cache.ports ??= getJson<{ ports: PortRow[] }>("/data/sea/ports.json")
-  .then(({ ports }) => ports.map(([code, name, country, countryName, lat, lon]) => ({ code, name, country, countryName, lat, lon })))
+  .then(({ ports }) => ports.map(([code, name, country, countryName, lat, lon, entries]) => ({ code, name, country, countryName, lat, lon, entries: entries?.length ? entries : undefined })))
   .catch((error) => { cache.ports = undefined; throw error; }));
 
-export const loadSeaNetwork = () => (cache.network ??= getJson<{ nodes: number[]; edges: number[] }>("/data/sea/network.json").then(({ nodes, edges }) => {
+export const loadSeaNetwork = () => (cache.network ??= getJson<{ nodes: number[]; edges: number[]; entries?: Record<string, [number, number][]> }>("/data/sea/network.json").then(({ nodes, edges, entries }) => {
   const count = nodes.length / 2;
   const points = Array.from({ length: count }, (_, i) => ({ lon: nodes[2 * i]!, lat: nodes[2 * i + 1]! }));
   const degree = new Int32Array(count + 1);
@@ -44,7 +44,7 @@ export const loadSeaNetwork = () => (cache.network ??= getJson<{ nodes: number[]
     targets[fill[a]!] = b; km[fill[a]!] = length; fill[a]! += 1;
     targets[fill[b]!] = a; km[fill[b]!] = length; fill[b]! += 1;
   }
-  return { points, offsets, targets, km };
+  return { points, offsets, targets, km, entries: entries ?? {} };
 }).catch((error) => { cache.network = undefined; throw error; }));
 
 /** Whether a port is on TEMT's curated network (Indian ports and the main international hubs). */
@@ -114,7 +114,11 @@ export async function seaVoyage(from: { code?: string } & LatLon, to: { code?: s
     if (route) return { km: route.km, nauticalMiles: route.nauticalMiles, path: seaRoutePoints(from.code!, to.code!, route.via), network: "curated" };
   }
   const network = await loadSeaNetwork();
+  const ports = await loadWorldPorts();
   const entries = (place: { code?: string } & LatLon) => {
+    // The lane points a port reaches in a straight line over water, found when the data was built (scripts/build-sea-lanes.py).
+    const known = place.code ? network.entries[place.code] ?? ports.find((port) => port.code === place.code)?.entries : undefined;
+    if (known?.length) return known.map(([node, km]) => ({ node, cost: km, via: network.points[node]! }));
     const approach = isCuratedPort(place.code) ? seaApproach(place.code!) : [];
     const points = approach.length ? approach : [{ point: { lat: place.lat, lon: place.lon }, km: 0 }];
     return points.map(({ point, km }) => { const snap = nearestNode(network, point); return { node: snap.node, cost: km + snap.km, via: point }; });

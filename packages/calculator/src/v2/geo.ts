@@ -1,3 +1,6 @@
+import { ROAD_HUBS, ROAD_LOCAL, ROAD_RATIOS, ROAD_RATIO_LOG_STEP, ROAD_RATIO_MIN } from "./road-hubs.js";
+import { OPEN_WATER } from "./sea-lanes.js";
+
 export interface LatLon {
   lat: number;
   lon: number;
@@ -16,9 +19,10 @@ export function greatCircleKm(a: LatLon, b: LatLon): number {
 }
 
 /**
- * Network circuity: ratio of network distance to great-circle distance, calibrated on Indian
- * corridors (for example Delhi–Bengaluru road 2,127 km vs 1,741 km great-circle; Mumbai–Delhi rail
- * 1,384 km vs 1,148 km). Estimates are indicative (±10–15%); users should override with actual distance.
+ * Ratio of network distance to straight-line distance, used where TEMT has no measured network: rail when the
+ * Indian Railways network cannot be loaded, inland waterways between different waterways, and road trips that start
+ * or end more than 150 km from TEMT's road hubs (islands, places abroad). Road trips within India use the measured
+ * hub-to-hub road distances in roadDistanceKm.
  */
 export const CIRCUITY = Object.freeze({ road: 1.22, rail: 1.15, iww: 1.3 });
 
@@ -38,7 +42,76 @@ export function landPathKm(a: LatLon, b: LatLon): number {
 }
 
 export function estimateLandDistanceKm(mode: "road" | "rail" | "iww", a: LatLon, b: LatLon): number {
-  return landPathKm(a, b) * CIRCUITY[mode];
+  return mode === "road" ? roadDistanceKm(a, b) : landPathKm(a, b) * CIRCUITY[mode];
+}
+
+// ─── Road distances ────────────────────────────────────────────────────────
+
+/** A trip end further than this from every road hub (an island, a place abroad) uses the general circuity. */
+const ROAD_HUB_REACH_KM = 150;
+
+interface RoadModel { hubs: LatLon[]; count: number; ratio: Uint8Array; local: Uint8Array }
+let roadModel: RoadModel | undefined;
+
+function decodeBase64(text: string): Uint8Array {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  const clean = text.replace(/=+$/, "");
+  const bytes = new Uint8Array(Math.floor((clean.length * 3) / 4));
+  let buffer = 0, bits = 0, at = 0;
+  for (const char of clean) {
+    buffer = (buffer << 6) | alphabet.indexOf(char);
+    bits += 6;
+    if (bits >= 8) { bits -= 8; bytes[at++] = (buffer >> bits) & 255; }
+  }
+  return bytes;
+}
+
+function loadRoadModel(): RoadModel {
+  const hubs = ROAD_HUBS.map(([, , lat, lon]) => ({ lat, lon }));
+  return { hubs, count: hubs.length, ratio: decodeBase64(ROAD_RATIOS), local: decodeBase64(ROAD_LOCAL) };
+}
+
+const ratioOf = (byte: number) => ROAD_RATIO_MIN * Math.exp(byte * ROAD_RATIO_LOG_STEP);
+
+/** Road/straight-line ratio between hubs i and j (stored once per pair, i < j). */
+function hubRatio(model: RoadModel, i: number, j: number): number {
+  if (i === j) return ratioOf(model.local[i]!);
+  const [a, b] = i < j ? [i, j] : [j, i];
+  return ratioOf(model.ratio[a * model.count - (a * (a + 1)) / 2 + (b - a - 1)]!);
+}
+
+function nearestHubs(model: RoadModel, place: LatLon, count: number) {
+  const best: { index: number; km: number }[] = [];
+  for (let index = 0; index < model.count; index += 1) {
+    const km = greatCircleKm(place, model.hubs[index]!);
+    if (best.length < count || km < best[best.length - 1]!.km) {
+      best.push({ index, km });
+      best.sort((x, y) => x.km - y.km);
+      if (best.length > count) best.pop();
+    }
+  }
+  return best;
+}
+
+/**
+ * Road distance between two places in India. TEMT holds the measured road distance between 268 hubs (cities at
+ * least 80 km apart, covering every state): routes on OpenStreetMap's road network, kept within India (a route that
+ * would cross Nepal or Bangladesh is replaced by the Indian one). For a trip, the ratio of road to straight-line
+ * distance is read from the hub pairs nearest each end, weighted by closeness, and applied to the straight-line
+ * distance between the two places (through the Siliguri corridor for the North-East).
+ */
+export function roadDistanceKm(a: LatLon, b: LatLon): number {
+  const path = landPathKm(a, b);
+  const model = (roadModel ??= loadRoadModel());
+  const nearA = nearestHubs(model, a, 3), nearB = nearestHubs(model, b, 3);
+  if (nearA[0]!.km > ROAD_HUB_REACH_KM || nearB[0]!.km > ROAD_HUB_REACH_KM) return path * CIRCUITY.road;
+  let weighted = 0, total = 0;
+  for (const x of nearA) for (const y of nearB) {
+    const weight = 1 / ((x.km + 5) * (y.km + 5)) ** 1.5;
+    weighted += weight * hubRatio(model, x.index, y.index);
+    total += weight;
+  }
+  return path * (weighted / total);
 }
 
 // ─── Maritime routing ──────────────────────────────────────────────────────
@@ -204,6 +277,8 @@ function buildGraph(): Graph {
     }
   };
   for (const [a, b] of EDGES) link(a, b);
+  // Straight open-water lines between waypoints and ports, so a voyage takes the shortest line a ship can sail.
+  for (const [a, b] of OPEN_WATER) if ((PORT_BY_ID.has(a) || NODES[a]) && (PORT_BY_ID.has(b) || NODES[b])) link(a, b);
   for (const port of PORTS) for (const node of port.attach) link(port.id, node);
   return result;
 }

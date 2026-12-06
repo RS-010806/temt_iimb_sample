@@ -70,7 +70,7 @@ export const ARTICLES: Article[] = [
   {
     id: "air", kind: "concept", title: "How air freight is calculated",
     keywords: ["air", "flight", "airport", "belly", "freighter", "95 km", "short haul", "long haul", "air cargo"],
-    body: "Air distance is the great-circle distance between airports. **Indian domestic** flights use GLEC v3.3's Indian value, **1,259 g CO₂e per tonne-km** (DGCA fuel and traffic data, FY 2022–23 to 2024–25, all aircraft); **International** flights use GLEC v3.3's Table 1 values for aircraft type unknown, **1,323 g CO₂e per tonne-km short-haul (under 1,500 km) and 789 g long-haul**, Every flight adds GLEC's 95 km allowance for routing and holding to the great-circle distance. Per tonne-kilometre, air is roughly 20 times a heavy truck and over 100 times Indian rail, so small air volumes dominate footprints quickly.",
+    body: "Air distance is the great-circle distance between airports. **Indian domestic** flights use GLEC v3.3's Indian value, **1,259 g CO₂e per tonne-km** (DGCA fuel and traffic data, FY 2022–23 to 2024–25, all aircraft); **International** flights use GLEC v3.3's Table 1 values for aircraft type unknown, **1,323 g CO₂e per tonne-km short-haul (under 1,500 km) and 789 g long-haul**, Every flight adds GLEC's 95 km allowance for routing and holding to the great-circle distance. Per tonne-kilometre, Indian domestic air (1,259 g) is 22 times a multi-axle truck (57.4 g) and 113 times Indian rail (11.1 g), so small air volumes dominate footprints quickly.",
   },
   {
     id: "sea", kind: "concept", title: "How sea and coastal freight are calculated",
@@ -97,7 +97,7 @@ export const ARTICLES: Article[] = [
   {
     id: "distance", kind: "product", title: "How TEMT calculates distance",
     keywords: ["distance", "pin code", "pincode", "google maps", "route", "km", "estimate distance", "how far", "sfd", "gcd", "rail distance", "railway distance", "station"],
-    body: "Choose **Calculate from route** or **Enter manually**. To calculate, pick places from the suggestions: cities (old names like Bangalore or Bombay work) and 6-digit PIN codes for road; stations for rail; airports for air; ports for sea; waterway terminals for inland waterways.\n- **Rail**: stations and freight terminals (goods sheds, sidings, container depots) by their FOIS name or code, and the shortest route on the Indian Railways network; on average within about 3% of FOIS freight-calculator distances.\n- **Inland waterway**: along the National Waterway between terminals.\n- **Road**: a model calibrated on Indian corridors, typically within 10–15%.\n- **Air**: great-circle distance between airports plus GLEC's 95 km allowance.\n- **Sea**: shipping lanes from port to port.\nEnter the actual distance whenever you have it from a trip sheet, GPS or e-way bill.",
+    body: "Choose **Calculate from route** or **Enter manually**. To calculate, pick places from the suggestions: cities (old names like Bangalore or Bombay work) and 6-digit PIN codes for road; stations for rail; airports for air; ports for sea; waterway terminals for inland waterways.\n- **Rail**: stations and freight terminals (goods sheds, sidings, container depots) by their FOIS name or code, and the shortest route on the Indian Railways network; 2.4% from FOIS freight-calculator distances on average.\n- **Inland waterway**: along the National Waterway between terminals, matched to IWAI's published distances.\n- **Road**: measured road routes between 268 hubs across India, kept within India; half of tested trips are within 1.3% and 90% within 5%.\n- **Air**: great-circle distance between airports plus GLEC's 95 km allowance.\n- **Sea**: the shortest open-water route from port to port; half of tested voyages are within 2.6% of the official Distances Between Ports.\nEnter the actual distance whenever you have it from a trip sheet, GPS or e-way bill.",
   },
   {
     id: "howto-calculate", kind: "howto", title: "Calculate a shipment",
@@ -108,7 +108,7 @@ export const ARTICLES: Article[] = [
   {
     id: "howto-import", kind: "howto", title: "Import shipments in bulk",
     keywords: ["import", "upload", "bulk", "csv", "excel", "xlsx", "template", "spreadsheet", "many shipments", "columns"],
-    body: "Open **Bulk import**, download the TEMT template (CSV or Excel), fill one row per shipment leg and drop the file in. Distances can be left blank; TEMT estimates them from city names or PIN codes. Every row is validated before anything is saved, and you can download an error report. TEMT also reads **bulk templates from earlier TEMT versions** (road, courier, rail, air, coastal and international water) and **e-way bill JSON** exports.",
+    body: "Open **Bulk import**, download the TEMT template (CSV or Excel), fill one row per shipment leg and drop the file in. Distances can be left blank; TEMT calculates them from city names or PIN codes. Every row is validated before anything is saved, and you can download an error report. TEMT also reads **bulk templates from earlier TEMT versions** (road, courier, rail, air, coastal and international water) and **e-way bill JSON** exports.",
     actions: [{ label: "Go to bulk import", href: "/app/import/" }],
   },
   {

@@ -56,7 +56,7 @@ export default function WhyTemtPage() {
               <p className="eyebrow">For NIFTY 500 sustainability, logistics and finance teams</p>
               <h2 className="display mt-3 text-[32px]">What a first month with TEMT looks like</h2>
               <ol className="mt-6 grid gap-4">
-                {["Week 1: import last year's freight from TMS exports, e-way bills or old TEMT files; check the auto-estimated distances.", "Week 2: replace default factors with fuel records from your top carriers; the data-quality share rises.", "Week 3: review hotspots, compare modes on the heaviest lanes and model levers in the planner.", "Week 4: export the BRSR-ready report and Power BI pack; set next year's target."].map((line) => <li key={line} className="flex gap-3 text-[15px] leading-relaxed"><span className="mt-1 grid h-5 w-5 shrink-0 place-items-center rounded-full bg-maroon-600 text-white"><Check size={12} aria-hidden="true" /></span>{line}</li>)}
+                {["Week 1: import last year's freight from TMS exports, e-way bills or old TEMT files; check the calculated distances.", "Week 2: replace default factors with fuel records from your top carriers; the data-quality share rises.", "Week 3: review hotspots, compare modes on the heaviest lanes and model levers in the planner.", "Week 4: export the BRSR-ready report and Power BI pack; set next year's target."].map((line) => <li key={line} className="flex gap-3 text-[15px] leading-relaxed"><span className="mt-1 grid h-5 w-5 shrink-0 place-items-center rounded-full bg-maroon-600 text-white"><Check size={12} aria-hidden="true" /></span>{line}</li>)}
               </ol>
             </div>
             <div className="grid content-start gap-3 rounded-2xl bg-maroon-50 p-6">

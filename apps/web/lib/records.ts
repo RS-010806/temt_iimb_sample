@@ -21,7 +21,9 @@ export function distanceType(method: DistanceMethod | undefined, mode: Transport
   if (method === "rail-network") return "SFD (rail network)";
   if (method === "iww-network") return "SFD (waterway)";
   if (method === "sea-route") return "SFD (sea lanes)";
-  return "SFD (estimated)";
+  if (method === "rail-estimate") return "SFD (straight line + 15%)";
+  if (method === "iww-estimate") return "SFD (straight line + 30%)";
+  return "SFD (road network)";
 }
 
 export interface ShipmentRecord {

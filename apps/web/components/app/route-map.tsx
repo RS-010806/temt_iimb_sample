@@ -103,7 +103,7 @@ export function RouteMap({ stops, legs, height = 220, caption }: { stops: MapSto
       <div ref={box} style={{ height }} className="z-0 bg-stone-100" role="img" aria-label={`Map of the route: ${stops.map((stop) => stop.label).join(" to ")}`} />
       <figcaption className="flex items-start gap-1.5 border-t border-stone-200 bg-stone-50 px-3 py-2 text-[11.5px] leading-snug text-grey-600">
         <MapIcon size={13} className="mt-px shrink-0" aria-hidden="true" />
-        <span>{caption ?? "Solid lines follow the measured route; dashed lines join the two ends of a road estimate. Click the map to zoom with the scroll wheel."}</span>
+        <span>{caption ?? "Solid lines follow the rail track, sea lanes or flight path; dashed lines join the two ends of a road leg, measured on TEMT's road network of India. Click the map to zoom with the scroll wheel."}</span>
       </figcaption>
     </figure>
   );

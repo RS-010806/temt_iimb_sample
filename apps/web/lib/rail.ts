@@ -6,7 +6,8 @@ import { greatCircleKm, type LatLon } from "@temt/calculator";
  * the track graph come from the datameet railways dataset (CC0), with FOIS's own coordinates for points opened since
  * (scripts/data/fois-stations.json). Sidings, goods sheds and container depots without
  * coordinates of their own sit at the station that serves them, as FOIS charges their traffic. Rail distances are
- * shortest paths over the network, on average within about 3% of published and FOIS freight-calculator distances.
+ * shortest paths over the network: 2.4% from FOIS freight-calculator distances on average (worst 4.3%, 7 routes) and 3.3%
+ * from Indian Railways timetable distances (16 routes), as scripts/build-rail-data.py prints.
  */
 export type StationKind = "station" | "siding" | "container" | "goods" | "port";
 type StationRow = [code: string, name: string, state: string, lat: number, lon: number, trains: number, aliases?: string[], kind?: StationKind | "", zone?: string, servedBy?: string];

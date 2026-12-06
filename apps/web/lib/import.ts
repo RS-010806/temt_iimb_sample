@@ -393,14 +393,14 @@ async function legacyRows(format: ImportFormat, rows: Raw[], options: ImportOpti
       destination = await resolve(str(row["destination"]), ["city", "pin"], errors, "Destination");
       const dist = await distanceFor("road", origin, destination, undefined, messages);
       const vehicle = parseVehicle(str(row["vehicle category"]), t);
-      if (!dist) errors.push("Could not place origin or destination to estimate the distance.");
+      if (!dist) errors.push("Could not place origin or destination to calculate the distance.");
       legs.push({ mode: "road", tonnes: t, distanceKm: dist?.km, vehicleClass: vehicle.id, fuel: (str(row["fuel"]).toLowerCase() || "diesel") as LegInput["fuel"] });
       legMeta.push({ from: origin, to: destination, distanceMethod: dist?.method ?? "user" });
     } else if (format === "legacy-rail") {
       origin = await resolveFor(str(row["origin station"]), MODE_PLACE_KINDS.rail, "Origin station", errors, messages, false);
       destination = await resolveFor(str(row["destination station"]), MODE_PLACE_KINDS.rail, "Destination station", errors, messages, false);
       const dist = await distanceFor("rail", origin, destination, undefined, messages);
-      if (!dist) errors.push("Could not place the stations to estimate the distance.");
+      if (!dist) errors.push("Could not place the stations to calculate the distance.");
       legs.push({ mode: "rail", tonnes: t, distanceKm: dist?.km });
       legMeta.push({ from: origin, to: destination, distanceMethod: dist?.method ?? "user" });
     } else if (format === "legacy-air") {
@@ -432,7 +432,7 @@ async function legacyRows(format: ImportFormat, rows: Raw[], options: ImportOpti
       const parts: [Place, Place, string, string, "first" | "mid" | "last"][] = [[origin, hubA, "first mile vehicle", "first mile fuel", "first"], [hubA, hubB, "mid mile vehicle", "mid mile fuel", "mid"], [hubB, destination, "last mile vehicle", "last mile fuel", "last"]];
       for (const [a, b, vehicleKey, fuelKey, role] of parts) {
         const dist = await distanceFor("road", a, b, undefined, messages);
-        if (!dist) errors.push(`Could not estimate the ${role}-mile distance.`);
+        if (!dist) errors.push(`Could not calculate the ${role}-mile distance.`);
         legs.push({ mode: "road", tonnes: t, distanceKm: dist?.km, vehicleClass: parseVehicle(str(row[vehicleKey]), t).id, fuel: (str(row[fuelKey]).toLowerCase() || "diesel") as LegInput["fuel"], courierLeg: role });
         legMeta.push({ from: a, to: b, distanceMethod: dist?.method ?? "user" });
       }

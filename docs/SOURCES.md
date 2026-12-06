@@ -57,6 +57,18 @@ Company selection changes demonstration context. It does not reveal the selected
 - [Express CORS middleware](https://expressjs.com/en/resources/middleware/cors/): allowed frontend origins and browser preflight behavior.
 - [GitHub Actions checkout](https://github.com/actions/checkout), [setup-node](https://github.com/actions/setup-node) and [upload-artifact](https://github.com/actions/upload-artifact): CI dependencies are pinned to reviewed dependency revisions.
 
+## Distance data
+
+Method and test results: [How TEMT measures distance](distances.md).
+
+- [OpenStreetMap](https://www.openstreetmap.org/copyright) road network, routed with the [OSRM](https://project-osrm.org/) demo server (car profile): road distances between TEMT's 268 hubs, and the test routes. Data © OpenStreetMap contributors, ODbL 1.0; `packages/calculator/src/v2/road-hubs.ts` is a derived database under the same licence.
+- [GeoNames](https://www.geonames.org/) cities (CC BY 4.0): the road hubs and the test cities.
+- [Natural Earth](https://www.naturalearthdata.com/) 1:50m countries and land (public domain): the border check for road routes and the land check for sea lanes.
+- [NGA Pub. 151, Distances Between Ports](https://msi.nga.mil/Publications/DBP) (11th edition): the sea-distance test.
+- Inland Waterways Authority of India: National Waterway distances and lengths.
+- FOIS freight calculator (RailSAHAY, "Route (Rationalized) Distance") and Indian Railways timetables: the rail test.
+- Eurostat searoute (marnet), from Oak Ridge National Laboratory's Global Shipping Lane Network, and UN/LOCODE ports: voyages beyond TEMT's own port list.
+
 ## Delivery evidence
 
 The [verification record](verification.md) contains observed deployment, calculation, browser and performance results with their conditions. The [case-study evidence](case-study-evidence.json) records screenshot provenance and the [document QA record](case-study-qa.md) records visual and structural checks. Measurements describe the observed test conditions; they do not establish production SLAs or customer savings.

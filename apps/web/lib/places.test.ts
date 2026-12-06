@@ -160,3 +160,17 @@ describe("FOIS station master", () => {
     }
   });
 });
+
+describe("road distances", () => {
+  it("come from TEMT's road network of India, not a fixed multiple of the straight line", async () => {
+    const { estimateLandDistanceKm, landPathKm } = await import("@temt/calculator");
+    const [mumbai] = await searchPlaces("Mumbai", ["city"]);
+    const [delhi] = await searchPlaces("Delhi", ["city"]);
+    const estimate = await measureDistance("road", mumbai, delhi);
+    expect(estimate?.method).toBe("road-estimate");
+    expect(estimate!.km).toBeCloseTo(estimateLandDistanceKm("road", mumbai as never, delhi as never), 6);
+    expect(Math.abs(estimate!.km / (landPathKm(mumbai as never, delhi as never) * 1.22) - 1)).toBeGreaterThan(0.01);
+    // OSRM's road route between the two city centres is 1,325 km.
+    expect(Math.abs(estimate!.km / 1325 - 1)).toBeLessThan(0.03);
+  });
+});

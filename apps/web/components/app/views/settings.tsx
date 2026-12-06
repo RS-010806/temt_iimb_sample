@@ -149,7 +149,7 @@ export function SettingsView() {
         </Card>
       </div>
       <Modal open={confirmClear} onClose={() => setConfirmClear(false)} title="Clear all shipments?" footer={<><button type="button" className="btn btn-secondary" onClick={() => setConfirmClear(false)}>Cancel</button><button type="button" className="btn btn-primary" onClick={() => { actions.clearShipments(); setConfirmClear(false); toast({ tone: "info", message: "Workspace cleared." }); }}>Clear {fmt(count)} shipments</button></>}>
-        <p className="text-[14px] text-grey-700">This permanently removes every shipment from this browser. Settings are kept. Download a backup first if you might need them.</p>
+        <p className="text-[14px] text-grey-700">This permanently removes every shipment from this browser. Settings are kept. Download a backup first to keep a copy.</p>
       </Modal>
     </div>
   );

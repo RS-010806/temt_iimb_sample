@@ -164,17 +164,61 @@ describe("transport chains", () => {
 
 describe("land distances", () => {
   const p = (lat: number, lon: number) => ({ lat, lon });
-  // Reference road distances: Delhi–Bengaluru 2,127 km (live TEMT export), Mumbai–Delhi ~1,420 km,
-  // Kolkata–Guwahati ~1,030 km (via the Siliguri corridor), Chennai–Kolkata ~1,660 km.
-  it.each([
-    ["Delhi–Bengaluru", p(28.6519, 77.2315), p(12.9719, 77.5937), 2127],
-    ["Mumbai–Delhi", p(19.0728, 72.8826), p(28.6519, 77.2315), 1420],
-    ["Kolkata–Guwahati", p(22.5626, 88.363), p(26.1844, 91.7458), 1030],
-    ["Chennai–Kolkata", p(13.0878, 80.2785), p(22.5626, 88.363), 1660],
-    ["Delhi–Guwahati", p(28.6519, 77.2315), p(26.1844, 91.7458), 1900],
-  ])("%s road estimate is within 12%% of the reference", (_name, a, b, reference) => {
-    const km = estimateLandDistanceKm("road", a, b);
-    expect(Math.abs(km - reference) / reference).toBeLessThan(0.12);
+  // Road distances on OpenStreetMap (OSRM, car) between 40 random pairs of test cities that were not used to build
+  // TEMT's road hubs, away from the borders (scripts/build-road-data.py): from lat, from lon, to lat, to lon, km.
+  const ROUTES: [number, number, number, number, number][] = [
+    [22.567, 70.4177, 23.3847, 79.7442, 1134.6], // Dhrol–Kaimori
+    [17.5011, 78.4582, 28.9948, 77.0194, 1568.4], // Quthbullapur–Sonipat
+    [12.5223, 76.8975, 11.5978, 75.5814, 232.8], // Mandya–Badagara
+    [24.4595, 74.8662, 21.3373, 71.3035, 666.7], // Nimach–Savarkundla
+    [8.9558, 76.6739, 31.7119, 76.9327, 2995.0], // Elampalloor–Mandi
+    [21.8167, 83.9167, 28.7225, 78.2844, 1175.1], // Brajarajnagar–Hasanpur
+    [25.6199, 75.2761, 23.3847, 79.7442, 689.9], // Jahazpur–Kaimori
+    [20.7072, 81.5487, 13.0033, 80.1961, 1112.6], // Dhamtari–Saint Thomas Mount
+    [22.6152, 84.5021, 12.5223, 76.8975, 1736.6], // Simdega–Mandya
+    [15.8239, 80.3522, 21.229, 79.2398, 780.0], // Chirala–Kanhan
+    [18.7928, 78.2767, 28.3255, 76.7786, 1434.3], // Amur–Pataudi
+    [30.3745, 75.5487, 24.4595, 74.8662, 910.7], // Barnala–Nimach
+    [17.6671, 82.6124, 11.5978, 75.5814, 1242.9], // Narsipatnam–Badagara
+    [16.9604, 82.2381, 25.5563, 84.6633, 1423.3], // Kakinada–Arrah
+    [13.0033, 80.1961, 8.9558, 76.6739, 686.0], // Saint Thomas Mount–Elampalloor
+    [29.979, 76.5825, 28.98, 79.4, 357.1], // Pehowa–Rudrapur
+    [28.7225, 78.2844, 25.6199, 75.2761, 554.4], // Hasanpur–Jahazpur
+    [30.6709, 76.3019, 20.9167, 86.45, 1801.4], // Gobindgarh–Dhamanagar
+    [18.4652, 78.8689, 10.8746, 75.9855, 1110.3], // Vemalwada–Thirunavaya
+    [22.567, 70.4177, 23.963, 86.8029, 2039.2], // Dhrol–Jamtara
+    [23.6356, 86.1671, 20.9333, 77.75, 1116.6], // Chas–Amravati
+    [23.3847, 79.7442, 12.5223, 76.8975, 1527.3], // Kaimori–Mandya
+    [10.8746, 75.9855, 20.9167, 86.45, 1896.5], // Thirunavaya–Dhamanagar
+    [19.2637, 75.7501, 15.8239, 80.3522, 755.6], // Gevrai–Chirala
+    [21.229, 79.2398, 13.5528, 76.0116, 1137.3], // Kanhan–Kadur
+    [21.8167, 83.9167, 20.9167, 86.45, 393.0], // Brajarajnagar–Dhamanagar
+    [8.9558, 76.6739, 20.7072, 81.5487, 1809.8], // Elampalloor–Dhamtari
+    [20.7072, 81.5487, 10.9167, 79.8333, 1403.1], // Dhamtari–Karaikal
+    [16.9604, 82.2381, 23.4067, 76.7098, 1246.4], // Kakinada–Shujalpur
+    [23.963, 86.8029, 16.9604, 82.2381, 1129.8], // Jamtara–Kakinada
+    [21.229, 79.2398, 28.4662, 79.3066, 995.4], // Kanhan–Fatehganj West
+    [9.8256, 78.2579, 20.9167, 86.45, 1838.1], // Tiruppuvanam–Dhamanagar
+    [20.4143, 72.8324, 25.6199, 75.2761, 777.3], // Nani Daman–Jahazpur
+    [14.4669, 75.9269, 10.8746, 75.9855, 543.6], // Davangere–Thirunavaya
+    [20.7072, 81.5487, 23.6356, 86.1671, 735.6], // Dhamtari–Chas
+    [18.7928, 78.2767, 32.5553, 76.1265, 2020.8], // Amur–Chamba
+    [24.4801, 72.7819, 13.0033, 80.1961, 1879.0], // Abu Road–Saint Thomas Mount
+    [15.275, 73.9579, 28.4662, 79.3066, 1902.5], // Madgaon–Fatehganj West
+    [20.7072, 81.5487, 11.4601, 78.1864, 1379.9], // Dhamtari–Rasipuram
+    [24.7969, 85.0038, 20.9167, 86.45, 621.0], // Gaya–Dhamanagar
+  ];
+
+  it("matches actual road routes: median within 2%, 9 in 10 within 7%", () => {
+    const errors = ROUTES.map(([la, lo, lb, lob, km]) => Math.abs(estimateLandDistanceKm("road", p(la, lo), p(lb, lob)) / km - 1)).sort((x, y) => x - y);
+    expect(errors[Math.floor(errors.length / 2)]).toBeLessThan(0.02);
+    expect(errors[Math.floor(errors.length * 0.9)]).toBeLessThan(0.07);
+    expect(errors.at(-1)).toBeLessThan(0.12);
+  });
+
+  it("keeps trips within India: Patna–Siliguri avoids Nepal, Kolkata–Agartala goes round Bangladesh", () => {
+    expect(estimateLandDistanceKm("road", p(25.5941, 85.1376), p(26.7271, 88.3953))).toBeGreaterThan(430);
+    expect(estimateLandDistanceKm("road", p(22.5626, 88.363), p(23.8315, 91.2868))).toBeGreaterThan(1400);
   });
 
   it("routes North-East trips through the Siliguri corridor", () => {
@@ -191,6 +235,18 @@ describe("sea routing", () => {
     expect(nm("in-jawaharlal-nehru", "in-chennai")).toBeLessThan(1600);
     expect(nm("in-v-o-chidambaranar", "in-chennai")).toBeGreaterThan(600);
     expect(nm("in-cochin", "in-jawaharlal-nehru")).toBeLessThan(620);
+  });
+
+  it("matches the official Distances Between Ports (NGA Pub. 151) within 5%", () => {
+    const REFERENCE: [string, string, number][] = [
+      ["in-mumbai", "in-syama-prasad-mookerjee", 2128], ["in-mumbai", "in-chennai", 1482], ["in-mumbai", "in-mormugao", 235], ["in-mumbai", "lk-colombo", 895],
+      ["in-mumbai", "sg-singapore", 2441], ["in-mumbai", "za-durban", 3826], ["in-mumbai", "ke-mombasa", 2400], ["in-mumbai", "in-cochin", 585],
+      ["in-chennai", "in-syama-prasad-mookerjee", 769], ["in-chennai", "lk-colombo", 611], ["in-chennai", "in-visakhapatnam", 332], ["in-chennai", "sg-singapore", 1583],
+      ["in-chennai", "in-kakinada", 276], ["in-cochin", "in-mormugao", 365], ["in-cochin", "sg-singapore", 1853], ["in-cochin", "lk-colombo", 318],
+      ["lk-colombo", "in-syama-prasad-mookerjee", 1258], ["lk-colombo", "in-mormugao", 671], ["lk-colombo", "in-visakhapatnam", 880], ["lk-colombo", "za-durban", 3704],
+      ["lk-colombo", "ke-mombasa", 2518], ["za-durban", "ke-mombasa", 1718],
+    ];
+    for (const [from, to, published] of REFERENCE) expect(Math.abs(nm(from, to) / published - 1), `${from}–${to}`).toBeLessThan(0.05);
   });
 
   it("produces plausible international distances", () => {

@@ -122,7 +122,7 @@ export function ProductModules() {
 
 export function HowItWorks() {
   const steps = [
-    { n: "01", title: "Record", body: "Enter a shipment, build a chain, or import a year of LRs, TEMT files or e-way bills. TEMT locates cities, PIN codes, airports and ports and estimates distances.", icon: Database },
+    { n: "01", title: "Record", body: "Enter a shipment, build a chain, or import a year of LRs, TEMT files or e-way bills. TEMT locates cities, PIN codes, airports and ports and measures the distances.", icon: Database },
     { n: "02", title: "Calculate", body: "Each leg and hub is calculated well-to-wheel with Indian factors, split into tank-to-wheel and well-to-tank, labelled by data quality and GHG scope.", icon: Calculator },
     { n: "03", title: "Report and reduce", body: "Read the analysis, export in six formats (PDF, Excel and Word include the BRSR mapping), and plan reductions against a target, with every number traceable.", icon: FileText },
   ];
